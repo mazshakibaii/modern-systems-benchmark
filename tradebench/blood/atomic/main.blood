@@ -1,0 +1,718 @@
+namespace tradebench_atomic
+
+const SYMBOLS: u64 = 8
+const LEVELS: u64 = 256
+const USERS: u64 = 255
+const ACCOUNTS: u64 = 256
+const FEE: u64 = 255
+const MAX_QTY: u64 = 1000
+const FEE_DIV: u64 = 1000
+const TOTAL_LEVELS: u64 = 2048
+const INITIAL_CASH: i64 = 1000000000
+const INITIAL_POS: i64 = 1000000
+const P: u64 = 1099511628211
+const H0: u64 = 14695981039346656037
+
+@derive(Copy)
+struct AtomicOut {
+    accepted: u64
+    rejected: u64
+    fills: u64
+    cancelled: u64
+    replaced: u64
+    stp: u64
+    volume: u64
+    notional: u64
+    fees: u64
+    md: u64
+    ledger: u64
+    book: u64
+    checksum: u64
+}
+
+@derive(Copy)
+struct AState {
+    fills: u64
+    stp: u64
+    volume: u64
+    notional: u64
+    fees: u64
+    h: u64
+    md: u64
+}
+
+struct Orders {
+    meta: Vec<u32>
+    qty: Vec<u32>
+    hold: Vec<u64>
+    prev: Vec<i32>
+    next: Vec<i32>
+    active: Vec<u8>
+}
+
+struct Venue {
+    bid_head: [i32; 2048]
+    bid_tail: [i32; 2048]
+    ask_head: [i32; 2048]
+    ask_tail: [i32; 2048]
+    bid_bits: [u64; 32]
+    ask_bits: [u64; 32]
+    best_bid: [i32; 8]
+    best_ask: [i32; 8]
+    cash: [i64; 256]
+    cash_hold: [i64; 256]
+    pos: [i64; 2048]
+    pos_hold: [i64; 2048]
+}
+
+@overflow(wrap)
+fn mix(h: u64, x: u64) -> u64 {
+    (h ^ x) * P
+}
+
+fn price_of(sym: u64, level: u64) -> u64 {
+    100000 + sym * 10000 + level
+}
+
+fn encode_meta(sym: u64, side: u64, level: u64, acct: u64) -> u32 {
+    (sym | (side << 3) | (level << 4) | (acct << 12)).to_u32()
+}
+
+@inline(always)
+fn release_hold(j: i32, mut o: Orders, mut v: Venue) {
+    let ju: u64 = j.to_u64()
+    let meta: u32 = o.meta[ju]
+    let sym: u64 = (meta & 7).to_u64()
+    let side: u64 = ((meta >> 3) & 1).to_u64()
+    let acct: u64 = (meta >> 12).to_u64()
+    let q: u64 = o.qty[ju].to_u64()
+    if side == 0 {
+        let hd: u64 = o.hold[ju]
+        if hd != 0 {
+            let ai: u64 = acct & 255
+            v.cash[ai] += hd.to_i64()
+            v.cash_hold[ai] -= hd.to_i64()
+            o.hold[ju] = 0
+        }
+    } else {
+        if q != 0 {
+            let pi: u64 = (acct * SYMBOLS + sym) & 2047
+            v.pos[pi] += q.to_i64()
+            v.pos_hold[pi] -= q.to_i64()
+        }
+    }
+    o.qty[ju] = 0
+}
+
+@inline(always)
+fn remove_book(j: i32, mut o: Orders, mut v: Venue) {
+    let ju: u64 = j.to_u64()
+    let meta: u32 = o.meta[ju]
+    let sym: u64 = (meta & 7).to_u64()
+    let side: u64 = ((meta >> 3) & 1).to_u64()
+    let level: u64 = ((meta >> 4) & 255).to_u64()
+    let idx: u64 = (sym * LEVELS + level) & 2047
+    let p: i32 = o.prev[ju]
+    let q: i32 = o.next[ju]
+    let symi: u64 = sym & 7
+    let bit_wi: u64 = (sym * 4 + (level >> 6)) & 31
+    let bitv: u64 = 1u64 << (level & 63)
+    if side == 0 {
+        if p == -1 {
+            v.bid_head[idx] = q
+        } else {
+            o.next[p.to_u64()] = q
+        }
+        if q == -1 {
+            v.bid_tail[idx] = p
+        } else {
+            o.prev[q.to_u64()] = p
+        }
+        if v.bid_head[idx] == -1 {
+            v.bid_bits[bit_wi] = v.bid_bits[bit_wi] & ~bitv
+            if v.best_bid[symi] == level.to_i32() {
+                if level == 0 {
+                    v.best_bid[symi] = -1
+                } else {
+                    let start: u64 = level - 1
+                    let wi0: u64 = start >> 6
+                    let b: u64 = start & 63
+                    let mask: u64 = std.u64.MAX >> (63 - b)
+                    let wi: u64 = wi0
+                    let word: u64 = v.bid_bits[(sym * 4 + wi) & 31] & mask
+                    while word == 0 {
+                        if wi == 0 {
+                            break
+                        }
+                        wi -= 1
+                        word = v.bid_bits[(sym * 4 + wi) & 31]
+                    }
+                    if word == 0 {
+                        v.best_bid[symi] = -1
+                    } else {
+                        let hi: u64 = 63 - std.u64.leading_zeros(word)
+                        v.best_bid[symi] = ((wi << 6) + hi).to_i32()
+                    }
+                }
+            }
+        }
+    } else {
+        if p == -1 {
+            v.ask_head[idx] = q
+        } else {
+            o.next[p.to_u64()] = q
+        }
+        if q == -1 {
+            v.ask_tail[idx] = p
+        } else {
+            o.prev[q.to_u64()] = p
+        }
+        if v.ask_head[idx] == -1 {
+            v.ask_bits[bit_wi] = v.ask_bits[bit_wi] & ~bitv
+            if v.best_ask[symi] == level.to_i32() {
+                let start: u64 = level + 1
+                if start >= LEVELS {
+                    v.best_ask[symi] = 256
+                } else {
+                    let wi0: u64 = start >> 6
+                    let mask: u64 = std.u64.MAX << (start & 63)
+                    let wi: u64 = wi0
+                    let word: u64 = v.ask_bits[(sym * 4 + wi) & 31] & mask
+                    while word == 0 {
+                        wi += 1
+                        if wi >= 4 {
+                            break
+                        }
+                        word = v.ask_bits[(sym * 4 + wi) & 31]
+                    }
+                    if word == 0 {
+                        v.best_ask[symi] = 256
+                    } else {
+                        let lo: u64 = std.u64.trailing_zeros(word)
+                        v.best_ask[symi] = ((wi << 6) + lo).to_i32()
+                    }
+                }
+            }
+        }
+    }
+    o.active[ju] = 0
+}
+
+@inline(always)
+fn rest_order(j: i32, sym: u64, side: u64, level: u64, qty: u64, mut o: Orders, mut v: Venue) {
+    let ju: u64 = j.to_u64()
+    let idx: u64 = (sym * LEVELS + level) & 2047
+    let symi: u64 = sym & 7
+    let bit_wi: u64 = (sym * 4 + (level >> 6)) & 31
+    let bitv: u64 = 1u64 << (level & 63)
+    o.qty[ju] = qty.to_u32()
+    o.active[ju] = 1
+    if side == 0 {
+        let prev: i32 = v.bid_tail[idx]
+        o.prev[ju] = prev
+        o.next[ju] = -1
+        if prev == -1 {
+            v.bid_head[idx] = j
+        } else {
+            o.next[prev.to_u64()] = j
+        }
+        v.bid_tail[idx] = j
+        v.bid_bits[bit_wi] = v.bid_bits[bit_wi] | bitv
+        if level.to_i32() > v.best_bid[symi] {
+            v.best_bid[symi] = level.to_i32()
+        }
+    } else {
+        let prev: i32 = v.ask_tail[idx]
+        o.prev[ju] = prev
+        o.next[ju] = -1
+        if prev == -1 {
+            v.ask_head[idx] = j
+        } else {
+            o.next[prev.to_u64()] = j
+        }
+        v.ask_tail[idx] = j
+        v.ask_bits[bit_wi] = v.ask_bits[bit_wi] | bitv
+        if level.to_i32() < v.best_ask[symi] {
+            v.best_ask[symi] = level.to_i32()
+        }
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+fn match_order(
+    in_id: i32,
+    sym: u64,
+    side: u64,
+    acct: u64,
+    limit_level: i32,
+    qty_in: u64,
+    mut st: AState,
+    mut o: Orders,
+    mut v: Venue,
+) -> u64 {
+    let qty: u64 = qty_in
+    let symi: u64 = sym & 7
+    while qty > 0 {
+        let lvl: i32 = 0
+        if side == 0 {
+            lvl = v.best_ask[symi]
+            if lvl >= 256 || lvl > limit_level {
+                break
+            }
+        } else {
+            lvl = v.best_bid[symi]
+            if lvl < 0 || lvl < limit_level {
+                break
+            }
+        }
+        let idx: u64 = (sym * LEVELS + lvl.to_u64()) & 2047
+        let k: i32 = if side == 0 {
+            v.ask_head[idx]
+        } else {
+            v.bid_head[idx]
+        }
+        let ku: u64 = k.to_u64()
+        let kmeta: u32 = o.meta[ku]
+        let kside: u64 = ((kmeta >> 3) & 1).to_u64()
+        let kacct: u64 = (kmeta >> 12).to_u64()
+        if kacct == acct {
+            let remk: u64 = o.qty[ku].to_u64()
+            release_hold(k, mut o, mut v)
+            remove_book(k, mut o, mut v)
+            st.stp += 1
+            st.h = mix(st.h, 7)
+            st.h = mix(st.h, k.to_u64())
+            st.h = mix(st.h, remk)
+        } else {
+            let kq0: u64 = o.qty[ku].to_u64()
+            let fill: u64 = if qty < kq0 { qty } else { kq0 }
+            let tp: u64 = price_of(sym, lvl.to_u64())
+            let nt: u64 = fill * tp
+            let fee: u64 = nt / FEE_DIV
+            let total: u64 = nt + fee
+            let buyer: u64 = if side == 0 { acct } else { kacct }
+            let seller: u64 = if side == 0 { kacct } else { acct }
+            if side == 0 {
+                let iu: u64 = in_id.to_u64()
+                o.hold[iu] = o.hold[iu] - total
+            } else {
+                o.hold[ku] = o.hold[ku] - total
+            }
+            let bi: u64 = buyer & 255
+            let si: u64 = seller & 255
+            v.cash_hold[bi] -= total.to_i64()
+            v.cash[si] += nt.to_i64()
+            v.cash[FEE] += fee.to_i64()
+            st.fees += fee
+            let pidx_seller: u64 = (seller * SYMBOLS + sym) & 2047
+            let pidx_buyer: u64 = (buyer * SYMBOLS + sym) & 2047
+            v.pos_hold[pidx_seller] -= fill.to_i64()
+            v.pos[pidx_buyer] += fill.to_i64()
+            st.fills += 1
+            st.volume += fill
+            st.notional += nt
+            st.h = mix(st.h, 8)
+            st.h = mix(st.h, k.to_u64())
+            st.h = mix(st.h, tp)
+            st.h = mix(st.h, fill)
+            st.h = mix(st.h, nt)
+            st.h = mix(st.h, fee)
+            st.h = mix(st.h, buyer)
+            st.h = mix(st.h, seller)
+            qty -= fill
+            let kq: u64 = kq0 - fill
+            o.qty[ku] = kq.to_u32()
+            if kq == 0 {
+                if kside == 0 {
+                    let hd: u64 = o.hold[ku]
+                    if hd != 0 {
+                        let ki: u64 = kacct & 255
+                        v.cash[ki] += hd.to_i64()
+                        v.cash_hold[ki] -= hd.to_i64()
+                        o.hold[ku] = 0
+                    }
+                }
+                remove_book(k, mut o, mut v)
+            }
+        }
+    }
+    o.qty[in_id.to_u64()] = qty.to_u32()
+    qty
+}
+
+@overflow(wrap)
+fn run_atomic(n: u64) -> AtomicOut {
+    let o = Orders {
+        meta: Vec.filled(n, 0),
+        qty: Vec.filled(n, 0),
+        hold: Vec.filled(n, 0),
+        prev: Vec.filled(n, -1),
+        next: Vec.filled(n, -1),
+        active: Vec.filled(n, 0),
+    }
+    let v = Venue {
+        bid_head: [-1; 2048],
+        bid_tail: [-1; 2048],
+        ask_head: [-1; 2048],
+        ask_tail: [-1; 2048],
+        bid_bits: [0; 32],
+        ask_bits: [0; 32],
+        best_bid: [-1; 8],
+        best_ask: [256; 8],
+        cash: [INITIAL_CASH; 256],
+        cash_hold: [0; 256],
+        pos: [INITIAL_POS; 2048],
+        pos_hold: [0; 2048],
+    }
+    v.cash[FEE] = 0
+    for s in 0..SYMBOLS {
+        v.pos[FEE * SYMBOLS + s] = 0
+    }
+    atomic_core(n, mut o, mut v)
+}
+
+@overflow(wrap)
+fn atomic_core(n: u64, mut o: Orders, mut v: Venue) -> AtomicOut requires o.meta.len() >= n && o.qty.len() >= n && o.hold.len() >= n && o.prev.len() >= n && o.next.len() >= n && o.active.len() >= n {
+    let accepted: u64 = 0
+    let rejected: u64 = 0
+    let cancelled: u64 = 0
+    let replaced: u64 = 0
+    let st = AState { fills: 0, stp: 0, volume: 0, notional: 0, fees: 0, h: H0, md: H0 }
+
+    let g_h0: u64 = 1013904223
+    let g_sym: u64 = 37
+    let g_lvl: u64 = 12345
+    let g_acct: u64 = 17
+    for i in 0..n {
+        let h0: u64 = g_h0
+        let kind: u64 = (h0 >> 16) % 100
+        let sym: u64 = (g_sym >> 16) & 7
+        let side: u64 = i & 1
+        let qty: u64 = 1 + (h0 % MAX_QTY)
+        let level: u64 = (g_lvl >> 16) & 255
+        let acct: u64 = (g_acct >> 16) % USERS
+        g_h0 += 2654435761
+        g_sym += 2246822519
+        g_lvl += 1103515245
+        g_acct += 3266489917
+        let i_i: i32 = i.to_i32()
+        let level_i: i32 = level.to_i32()
+        let symi: u64 = sym & 7
+        let sidebit: u64 = sym * 2 + side
+
+        if kind < 55 {
+            let price: u64 = price_of(sym, level)
+            let nt0: u64 = qty * price
+            let req: u64 = nt0 + nt0 / FEE_DIV
+            let ai: u64 = acct & 255
+            let ok: bool = true
+            if side == 0 {
+                if v.cash[ai] < req.to_i64() {
+                    ok = false
+                } else {
+                    v.cash[ai] -= req.to_i64()
+                    v.cash_hold[ai] += req.to_i64()
+                    o.hold[i] = req
+                }
+            } else {
+                let pidx: u64 = (acct * SYMBOLS + sym) & 2047
+                if v.pos[pidx] < qty.to_i64() {
+                    ok = false
+                } else {
+                    v.pos[pidx] -= qty.to_i64()
+                    v.pos_hold[pidx] += qty.to_i64()
+                    o.hold[i] = 0
+                }
+            }
+            if !ok {
+                rejected += 1
+                st.h = mix(st.h, 1)
+                st.h = mix(st.h, 5)
+            } else {
+                accepted += 1
+                st.h = mix(st.h, 2)
+                st.h = mix(st.h, i)
+                st.h = mix(st.h, price)
+                st.h = mix(st.h, qty)
+                st.h = mix(st.h, acct)
+                st.h = mix(st.h, sidebit)
+                o.meta[i] = encode_meta(sym, side, level, acct)
+                o.qty[i] = qty.to_u32()
+                let rem: u64 = match_order(i_i, sym, side, acct, level_i, qty, mut st, mut o, mut v)
+                if rem > 0 {
+                    rest_order(i_i, sym, side, level, rem, mut o, mut v)
+                } else {
+                    release_hold(i_i, mut o, mut v)
+                }
+            }
+        } else if kind < 65 {
+            let ok: bool = true
+            if side == 0 {
+                let maxp: u64 = price_of(sym, LEVELS - 1)
+                let nt0: u64 = qty * maxp
+                let req: u64 = nt0 + nt0 / FEE_DIV
+                let ai: u64 = acct & 255
+                if v.cash[ai] < req.to_i64() {
+                    ok = false
+                } else {
+                    v.cash[ai] -= req.to_i64()
+                    v.cash_hold[ai] += req.to_i64()
+                    o.hold[i] = req
+                }
+            } else {
+                let pidx: u64 = (acct * SYMBOLS + sym) & 2047
+                if v.pos[pidx] < qty.to_i64() {
+                    ok = false
+                } else {
+                    v.pos[pidx] -= qty.to_i64()
+                    v.pos_hold[pidx] += qty.to_i64()
+                    o.hold[i] = 0
+                }
+            }
+            if !ok {
+                rejected += 1
+                st.h = mix(st.h, 1)
+                st.h = mix(st.h, 5)
+            } else {
+                o.meta[i] = encode_meta(sym, side, level, acct)
+                o.qty[i] = qty.to_u32()
+                accepted += 1
+                st.h = mix(st.h, 3)
+                st.h = mix(st.h, i)
+                st.h = mix(st.h, qty)
+                st.h = mix(st.h, sidebit)
+                let lim: i32 = if side == 0 { 256 } else { -1 }
+                let rem: u64 = match_order(i_i, sym, side, acct, lim, qty, mut st, mut o, mut v)
+                if rem > 0 {
+                    st.h = mix(st.h, 9)
+                    st.h = mix(st.h, i)
+                    st.h = mix(st.h, rem)
+                }
+                release_hold(i_i, mut o, mut v)
+            }
+        } else if kind < 80 {
+            let target: i64 = if i > 0 { (((i * 1664525 + 1013904223) >> 16) % i).to_i64() } else { -1 }
+            if target < 0 || o.active[target.to_u64()] == 0 {
+                rejected += 1
+                st.h = mix(st.h, 1)
+                st.h = mix(st.h, 2)
+            } else {
+                let k: i32 = target.to_i32()
+                let tu: u64 = target.to_u64()
+                let oldq: u64 = o.qty[tu].to_u64()
+                let tmeta: u32 = o.meta[tu]
+                let tsym: u64 = (tmeta & 7).to_u64()
+                let tlevel: u64 = ((tmeta >> 4) & 255).to_u64()
+                let olp: u64 = price_of(tsym, tlevel)
+                release_hold(k, mut o, mut v)
+                remove_book(k, mut o, mut v)
+                cancelled += 1
+                st.h = mix(st.h, 6)
+                st.h = mix(st.h, tu)
+                st.h = mix(st.h, oldq)
+                st.h = mix(st.h, olp)
+            }
+        } else if kind < 90 {
+            let target: i64 = if i > 0 { (((i * 1664525 + 1013904223) >> 16) % i).to_i64() } else { -1 }
+            if target < 0 || o.active[target.to_u64()] == 0 {
+                rejected += 1
+                st.h = mix(st.h, 1)
+                st.h = mix(st.h, 3)
+            } else {
+                let k: i32 = target.to_i32()
+                let tu: u64 = target.to_u64()
+                let tmeta: u32 = o.meta[tu]
+                let tsym: u64 = (tmeta & 7).to_u64()
+                let tside: u64 = ((tmeta >> 3) & 1).to_u64()
+                let tacct: u64 = (tmeta >> 12).to_u64()
+                let oldq: u64 = o.qty[tu].to_u64()
+                let oldhold: u64 = if tside == 0 { o.hold[tu] } else { 0 }
+                let newp: u64 = price_of(tsym, level)
+                let ok: bool = true
+                let req: u64 = if tside == 0 {
+                    let nt0: u64 = qty * newp
+                    nt0 + nt0 / FEE_DIV
+                } else {
+                    0
+                }
+                let tai: u64 = tacct & 255
+                let pidx: u64 = (tacct * SYMBOLS + tsym) & 2047
+                if tside == 0 {
+                    if v.cash[tai] + oldhold.to_i64() < req.to_i64() {
+                        ok = false
+                    }
+                } else {
+                    if v.pos[pidx] + oldq.to_i64() < qty.to_i64() {
+                        ok = false
+                    }
+                }
+                if !ok {
+                    rejected += 1
+                    st.h = mix(st.h, 1)
+                    st.h = mix(st.h, 4)
+                } else {
+                    release_hold(k, mut o, mut v)
+                    remove_book(k, mut o, mut v)
+                    if tside == 0 {
+                        v.cash[tai] -= req.to_i64()
+                        v.cash_hold[tai] += req.to_i64()
+                        o.hold[tu] = req
+                    } else {
+                        v.pos[pidx] -= qty.to_i64()
+                        v.pos_hold[pidx] += qty.to_i64()
+                        o.hold[tu] = 0
+                    }
+                    o.meta[tu] = encode_meta(tsym, tside, level, tacct)
+                    o.qty[tu] = qty.to_u32()
+                    replaced += 1
+                    st.h = mix(st.h, 5)
+                    st.h = mix(st.h, tu)
+                    st.h = mix(st.h, newp)
+                    st.h = mix(st.h, qty)
+                    let rem: u64 = match_order(k, tsym, tside, tacct, level_i, qty, mut st, mut o, mut v)
+                    if rem > 0 {
+                        rest_order(k, tsym, tside, level, rem, mut o, mut v)
+                    } else {
+                        release_hold(k, mut o, mut v)
+                    }
+                }
+            }
+        } else if kind < 95 {
+            let price: u64 = price_of(sym, level)
+            let nt0: u64 = qty * price
+            let req: u64 = nt0 + nt0 / FEE_DIV
+            let ai: u64 = acct & 255
+            let ok: bool = true
+            if side == 0 {
+                if v.cash[ai] < req.to_i64() {
+                    ok = false
+                } else {
+                    v.cash[ai] -= req.to_i64()
+                    v.cash_hold[ai] += req.to_i64()
+                    o.hold[i] = req
+                }
+            } else {
+                let pidx: u64 = (acct * SYMBOLS + sym) & 2047
+                if v.pos[pidx] < qty.to_i64() {
+                    ok = false
+                } else {
+                    v.pos[pidx] -= qty.to_i64()
+                    v.pos_hold[pidx] += qty.to_i64()
+                    o.hold[i] = 0
+                }
+            }
+            if !ok {
+                rejected += 1
+                st.h = mix(st.h, 1)
+                st.h = mix(st.h, 5)
+            } else {
+                o.meta[i] = encode_meta(sym, side, level, acct)
+                o.qty[i] = qty.to_u32()
+                accepted += 1
+                st.h = mix(st.h, 4)
+                st.h = mix(st.h, i)
+                st.h = mix(st.h, price)
+                st.h = mix(st.h, qty)
+                st.h = mix(st.h, acct)
+                st.h = mix(st.h, sidebit)
+                let rem: u64 = match_order(i_i, sym, side, acct, level_i, qty, mut st, mut o, mut v)
+                if rem > 0 {
+                    st.h = mix(st.h, 9)
+                    st.h = mix(st.h, i)
+                    st.h = mix(st.h, rem)
+                }
+                release_hold(i_i, mut o, mut v)
+            }
+        } else {
+            rejected += 1
+            st.h = mix(st.h, 1)
+            st.h = mix(st.h, 1)
+        }
+        st.md = mix(st.md, symi + 1)
+        st.md = mix(st.md, (v.best_bid[symi] + 1).to_u64())
+        st.md = mix(st.md, v.best_ask[symi].to_u64())
+    }
+
+    let ledger: u64 = H0
+    for a in 0..ACCOUNTS {
+        ledger = mix(ledger, v.cash[a].to_u64())
+        ledger = mix(ledger, v.cash_hold[a].to_u64())
+        let base: u64 = a * SYMBOLS
+        for s in 0..SYMBOLS {
+            ledger = mix(ledger, v.pos[base + s].to_u64())
+            ledger = mix(ledger, v.pos_hold[base + s].to_u64())
+        }
+    }
+    let book: u64 = H0
+    for j in 0..n {
+        if o.active[j] != 0 {
+            book = mix(book, j)
+            book = mix(book, o.meta[j].to_u64())
+            book = mix(book, o.qty[j].to_u64())
+            book = mix(book, o.hold[j])
+        }
+    }
+    AtomicOut {
+        accepted,
+        rejected,
+        fills: st.fills,
+        cancelled,
+        replaced,
+        stp: st.stp,
+        volume: st.volume,
+        notional: st.notional,
+        fees: st.fees,
+        md: st.md,
+        ledger,
+        book,
+        checksum: st.h,
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let mode: str = if args.len() >= 1 { args[0] } else { "" }
+    let default_n: u64 = if mode == "atomic" { 1000000 } else { 0 }
+    let n: u64 = if args.len() >= 2 {
+        std.num.parse_u64(args[1]) ?? default_n
+    } else {
+        default_n
+    }
+    if mode != "atomic" {
+        return 2
+    }
+    let r = run_atomic(n)
+    let b = std.bytes.Bytes.with_capacity(384)
+    b.push_str("atomic ")
+    b.push_u64(n)
+    b.push_str(" accepted=")
+    b.push_u64(r.accepted)
+    b.push_str(" rejected=")
+    b.push_u64(r.rejected)
+    b.push_str(" fills=")
+    b.push_u64(r.fills)
+    b.push_str(" cancelled=")
+    b.push_u64(r.cancelled)
+    b.push_str(" replaced=")
+    b.push_u64(r.replaced)
+    b.push_str(" stp=")
+    b.push_u64(r.stp)
+    b.push_str(" volume=")
+    b.push_u64(r.volume)
+    b.push_str(" notional=")
+    b.push_u64(r.notional)
+    b.push_str(" fees=")
+    b.push_u64(r.fees)
+    b.push_str(" md=")
+    b.push_u64(r.md)
+    b.push_str(" ledger=")
+    b.push_u64(r.ledger)
+    b.push_str(" book=")
+    b.push_u64(r.book)
+    b.push_str(" checksum=")
+    b.push_u64(r.checksum)
+    b.push_byte('\n')
+    std.sys.Stdio.write_out(b.view_of())?
+    0
+}

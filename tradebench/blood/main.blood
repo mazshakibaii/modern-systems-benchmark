@@ -1,0 +1,1235 @@
+namespace tradebench
+
+const LEVELS: u64 = 1024
+const BASE_PRICE: u64 = 10000
+const P: u64 = 1099511628211
+const H0: u64 = 14695981039346656037
+
+const ACCOUNTS: u64 = 4096
+const BATCH: u64 = 65536
+const INITIAL_BALANCE: i64 = 1000000000000
+
+@derive(Copy)
+struct MatchOut {
+    trades: u64
+    volume: u64
+    notional: u64
+    checksum: u64
+}
+
+@derive(Copy)
+struct SettleOut {
+    postings: u64
+    netted: u64
+    checksum: u64
+}
+
+@overflow(wrap)
+fn mix(h: u64, x: u64) -> u64 {
+    (h ^ x) * P
+}
+
+@overflow(wrap)
+fn pow2_ceil(n: u64) -> u64 {
+    let p: u64 = 1
+    while p < n {
+        p <<= 1
+    }
+    p
+}
+
+@overflow(wrap)
+fn run_match(n: u64) -> MatchOut {
+    let svec: Vec<u32> = Vec.filled(n, 0)
+    let st: [u32] = svec.view_of_mut()
+    match_core(n, mut st)
+}
+
+@overflow(wrap)
+fn match_core(n: u64, mut st: [u32]) -> MatchOut requires st.len() >= n {
+    let bid_head: [u32; 1024] = [0; 1024]
+    let bid_tail: [u32; 1024] = [0; 1024]
+    let ask_head: [u32; 1024] = [0; 1024]
+    let ask_tail: [u32; 1024] = [0; 1024]
+
+    let best_bid: i32 = -1
+    let best_ask: i32 = 1024
+    let trades: u64 = 0
+    let volume: u64 = 0
+    let notional: u64 = 0
+    let h: u64 = H0
+
+    let g_qty: u64 = 12345
+    let g_lvl: u64 = 1013904223
+    for i in 0..n {
+        let qty_i0: u32 = (1 + ((g_qty >> 16) % 100)).to_u32()
+        let level: u64 = (g_lvl >> 16) & 1023
+        g_qty += 1103515245
+        g_lvl += 2654435761
+        let level_i: i32 = level.to_i32()
+        let i_i: i32 = i.to_i32()
+        let side: u64 = i & 1
+        if side == 0 {
+            let qty_i: u32 = qty_i0
+            while qty_i > 0 && best_ask < 1024 && best_ask <= level_i {
+                let ba: u64 = best_ask.to_u64()
+                let jp1: u32 = ask_head[ba & 1023]
+                let ju: u64 = (jp1 - 1).to_u64()
+                let word: u32 = st[ju]
+                let qj: u32 = word & 127
+                let fill: u32 = if qty_i < qj { qty_i } else { qj }
+                let trade_price: u64 = BASE_PRICE + ba
+                trades += 1
+                volume += fill.to_u64()
+                notional += fill.to_u64() * trade_price
+                h = (h ^ trade_price) * P
+                h = (h ^ fill.to_u64()) * P
+                qty_i -= fill
+                let rem: u32 = qj - fill
+                if rem == 0 {
+                    let nx: u32 = word >> 7
+                    ask_head[ba & 1023] = nx
+                    if nx == 0 {
+                        ask_tail[ba & 1023] = 0
+                        while best_ask < 1024 && ask_head[best_ask.to_u64() & 1023] == 0 {
+                            best_ask += 1
+                        }
+                    }
+                } else {
+                    st[ju] = (word & 0xFFFFFF80) | rem
+                }
+            }
+            if qty_i > 0 {
+                let pv: u32 = bid_tail[level & 1023]
+                if pv == 0 {
+                    bid_head[level & 1023] = i_i.to_u32() + 1
+                } else {
+                    let pu: u64 = (pv - 1).to_u64()
+                    let pword: u32 = st[pu]
+                    st[pu] = (pword & 127) | ((i_i.to_u32() + 1) << 7)
+                }
+                bid_tail[level & 1023] = i_i.to_u32() + 1
+                st[i] = qty_i
+                if best_bid < level_i {
+                    best_bid = level_i
+                }
+            }
+        } else {
+            let qty_i: u32 = qty_i0
+            while qty_i > 0 && best_bid >= 0 && best_bid >= level_i {
+                let bb: u64 = best_bid.to_u64()
+                let jp1: u32 = bid_head[bb & 1023]
+                let ju: u64 = (jp1 - 1).to_u64()
+                let word: u32 = st[ju]
+                let qj: u32 = word & 127
+                let fill: u32 = if qty_i < qj { qty_i } else { qj }
+                let trade_price: u64 = BASE_PRICE + bb
+                trades += 1
+                volume += fill.to_u64()
+                notional += fill.to_u64() * trade_price
+                h = (h ^ trade_price) * P
+                h = (h ^ fill.to_u64()) * P
+                qty_i -= fill
+                let rem: u32 = qj - fill
+                if rem == 0 {
+                    let nx: u32 = word >> 7
+                    bid_head[bb & 1023] = nx
+                    if nx == 0 {
+                        bid_tail[bb & 1023] = 0
+                        while best_bid >= 0 && bid_head[best_bid.to_u64() & 1023] == 0 {
+                            best_bid -= 1
+                        }
+                    }
+                } else {
+                    st[ju] = (word & 0xFFFFFF80) | rem
+                }
+            }
+            if qty_i > 0 {
+                let pv: u32 = ask_tail[level & 1023]
+                if pv == 0 {
+                    ask_head[level & 1023] = i_i.to_u32() + 1
+                } else {
+                    let pu: u64 = (pv - 1).to_u64()
+                    let pword: u32 = st[pu]
+                    st[pu] = (pword & 127) | ((i_i.to_u32() + 1) << 7)
+                }
+                ask_tail[level & 1023] = i_i.to_u32() + 1
+                st[i] = qty_i
+                if best_ask > level_i {
+                    best_ask = level_i
+                }
+            }
+        }
+    }
+
+    for level in 0..LEVELS {
+        let p0: u32 = bid_head[level & 1023]
+        let p: u32 = p0
+        while p != 0 {
+            let ju: u64 = (p - 1).to_u64()
+            let word: u32 = st[ju]
+            h = (h ^ 1) * P
+            h = (h ^ level) * P
+            h = (h ^ ju) * P
+            h = (h ^ (word & 127).to_u64()) * P
+            p = word >> 7
+        }
+    }
+    for level in 0..LEVELS {
+        let p0: u32 = ask_head[level & 1023]
+        let p: u32 = p0
+        while p != 0 {
+            let ju: u64 = (p - 1).to_u64()
+            let word: u32 = st[ju]
+            h = (h ^ 2) * P
+            h = (h ^ level) * P
+            h = (h ^ ju) * P
+            h = (h ^ (word & 127).to_u64()) * P
+            p = word >> 7
+        }
+    }
+    MatchOut { trades, volume, notional, checksum: h }
+}
+
+@overflow(wrap)
+fn run_settle(n: u64) -> SettleOut {
+    let balances: [i64; 4096] = [INITIAL_BALANCE; 4096]
+    let pending: [i64; 4096] = [0; 4096]
+
+    let settled_postings: u64 = 0
+    let netted_volume: u64 = 0
+    let start: u64 = 0
+    while start < n {
+        let end: u64 = start + BATCH
+        let end2: u64 = if end > n { n } else { end }
+        let g_buy: u64 = start * 2654435761 + 17
+        let g_sell: u64 = start * 2246822519 + 37
+        let g_amt: u64 = start * 1103515245 + 12345
+        for i in start..end2 {
+            let buyer: u64 = (g_buy >> 16) & 4095
+            let seller0: u64 = (g_sell >> 16) & 4095
+            let seller: u64 = if buyer == seller0 { (seller0 + 1) & 4095 } else { seller0 }
+            let amount: u64 = 1 + ((g_amt >> 16) % 1000000)
+            g_buy += 2654435761
+            g_sell += 2246822519
+            g_amt += 1103515245
+            let au: i64 = amount.to_i64()
+            pending[buyer] -= au
+            pending[seller] += au
+        }
+        for a in 0..4096 {
+            let p: i64 = pending[a]
+            if p != 0 {
+                balances[a] += p
+                if p > 0 {
+                    netted_volume += p.to_u64()
+                }
+                settled_postings += 1
+                pending[a] = 0
+            }
+        }
+        start = end2
+    }
+
+    let h: u64 = H0
+    for a in 0..4096 {
+        h = (h ^ balances[a].to_u64()) * P
+    }
+    SettleOut { postings: settled_postings, netted: netted_volume, checksum: h }
+}
+
+// ---------------- exchange ----------------
+
+const EX_SYMBOLS: u64 = 8
+const EX_LEVELS: u64 = 256
+const EX_ACCOUNTS: u64 = 256
+const EX_MAX_QTY: u64 = 1000
+const MAX_ORDER_NOTIONAL: u64 = 100000000
+const ACCOUNT_LIMIT: i64 = 1000000000
+
+@derive(Copy)
+struct ExState {
+    fills: u64
+    stp: u64
+    volume: u64
+    notional: u64
+    h: u64
+    md: u64
+}
+
+@derive(Copy)
+struct ExOut {
+    accepted: u64
+    rejected: u64
+    fills: u64
+    cancelled: u64
+    replaced: u64
+    stp: u64
+    volume: u64
+    notional: u64
+    md: u64
+    checksum: u64
+}
+
+@derive(Copy)
+struct ExOrder {
+    prev: i32
+    next: i32
+    qty: u16
+    sym: u8
+    side: u8
+    acct: u8
+    level: u8
+    active: u8
+}
+
+fn ex_price(sym: u64, level: u64) -> u64 {
+    100000 + sym * 10000 + level
+}
+
+@inline(always)
+fn ex_remove(
+    j: i32,
+    mut o: [ExOrder],
+    mut bid_head: [i32],
+    mut bid_tail: [i32],
+    mut ask_head: [i32],
+    mut ask_tail: [i32],
+    mut best_bid: [i32],
+    mut best_ask: [i32],
+) requires o.len() >= 1 && bid_head.len() >= 1 && bid_tail.len() >= 1 && ask_head.len() >= 1 && ask_tail.len() >= 1 && best_bid.len() >= 1 && best_ask.len() >= 1 {
+    let ord: ExOrder = o[j.to_u64() & (o.len() - 1)]
+    let sym: u64 = ord.sym.to_u64()
+    let side: u64 = ord.side.to_u64()
+    let level: u64 = ord.level.to_u64()
+    let idx: u64 = sym * 256 + level
+    let p: i32 = ord.prev
+    let q: i32 = ord.next
+    if side == 0 {
+        let pos: u64 = idx & (bid_head.len() - 1)
+        if p == -1 {
+            bid_head[pos] = q
+        } else {
+            o[p.to_u64() & (o.len() - 1)].next = q
+        }
+        if q == -1 {
+            bid_tail[pos] = p
+        } else {
+            o[q.to_u64() & (o.len() - 1)].prev = p
+        }
+        if bid_head[pos] == -1 {
+            let bb: i32 = best_bid[sym & (best_bid.len() - 1)]
+            if bb == level.to_i32() {
+                let nb: i32 = bb - 1
+                let bb2: i32 = nb
+                while bb2 >= 0 && bid_head[(sym * 256 + bb2.to_u64()) & (bid_head.len() - 1)] == -1 {
+                    bb2 -= 1
+                }
+                best_bid[sym & (best_bid.len() - 1)] = bb2
+            }
+        }
+    } else {
+        let pos: u64 = idx & (ask_head.len() - 1)
+        if p == -1 {
+            ask_head[pos] = q
+        } else {
+            o[p.to_u64() & (o.len() - 1)].next = q
+        }
+        if q == -1 {
+            ask_tail[pos] = p
+        } else {
+            o[q.to_u64() & (o.len() - 1)].prev = p
+        }
+        if ask_head[pos] == -1 {
+            let ba: i32 = best_ask[sym & (best_ask.len() - 1)]
+            if ba == level.to_i32() {
+                let nb: i32 = ba + 1
+                let ba2: i32 = nb
+                while ba2 < 256 && ask_head[(sym * 256 + ba2.to_u64()) & (ask_head.len() - 1)] == -1 {
+                    ba2 += 1
+                }
+                best_ask[sym & (best_ask.len() - 1)] = ba2
+            }
+        }
+    }
+    o[j.to_u64() & (o.len() - 1)].active = 0
+}
+
+@inline(always)
+fn ex_rest(
+    j: i32,
+    sym: u64,
+    side: u64,
+    acct: u64,
+    level: u64,
+    qty: u64,
+    mut o: [ExOrder],
+    mut bid_head: [i32],
+    mut bid_tail: [i32],
+    mut ask_head: [i32],
+    mut ask_tail: [i32],
+    mut best_bid: [i32],
+    mut best_ask: [i32],
+    mut open_notional: [i64],
+) requires o.len() >= 1 && bid_head.len() >= 1 && bid_tail.len() >= 1 && ask_head.len() >= 1 && ask_tail.len() >= 1 && best_bid.len() >= 1 && best_ask.len() >= 1 && open_notional.len() >= 1 {
+    let idx: u64 = sym * 256 + level
+    let pos: u64 = idx & (bid_head.len() - 1)
+    let prev: i32 = if side == 0 {
+        bid_tail[pos]
+    } else {
+        ask_tail[pos]
+    }
+    o[j.to_u64() & (o.len() - 1)] = ExOrder {
+        prev,
+        next: -1,
+        qty: qty.to_u16(),
+        sym: sym.to_u8(),
+        side: side.to_u8(),
+        acct: acct.to_u8(),
+        level: level.to_u8(),
+        active: 1,
+    }
+    if side == 0 {
+        if prev == -1 {
+            bid_head[pos] = j
+        } else {
+            o[prev.to_u64() & (o.len() - 1)].next = j
+        }
+        bid_tail[pos] = j
+        if level.to_i32() > best_bid[sym & (best_bid.len() - 1)] {
+            best_bid[sym & (best_bid.len() - 1)] = level.to_i32()
+        }
+    } else {
+        if prev == -1 {
+            ask_head[pos] = j
+        } else {
+            o[prev.to_u64() & (o.len() - 1)].next = j
+        }
+        ask_tail[pos] = j
+        if level.to_i32() < best_ask[sym & (best_ask.len() - 1)] {
+            best_ask[sym & (best_ask.len() - 1)] = level.to_i32()
+        }
+    }
+    let add: i64 = (qty * ex_price(sym, level)).to_i64()
+    let ai: u64 = acct & (open_notional.len() - 1)
+    open_notional[ai] += add
+}
+
+@inline(always)
+@overflow(wrap)
+fn ex_match(
+    j: i32,
+    sym: u64,
+    side: u64,
+    acct: u64,
+    limit_level: i32,
+    qty_in: u64,
+    mut st: ExState,
+    mut o: [ExOrder],
+    mut bid_head: [i32],
+    mut bid_tail: [i32],
+    mut ask_head: [i32],
+    mut ask_tail: [i32],
+    mut best_bid: [i32],
+    mut best_ask: [i32],
+    mut open_notional: [i64],
+) -> u64 requires o.len() >= 1 && bid_head.len() >= 1 && bid_tail.len() >= 1 && ask_head.len() >= 1 && ask_tail.len() >= 1 && best_bid.len() >= 1 && best_ask.len() >= 1 && open_notional.len() >= 1 {
+    let qty: u64 = qty_in
+    while qty > 0 {
+        let lvl: i32 = 0
+        if side == 0 {
+            lvl = best_ask[sym & (best_ask.len() - 1)]
+            if lvl >= 256 || lvl > limit_level {
+                break
+            }
+        } else {
+            lvl = best_bid[sym & (best_bid.len() - 1)]
+            if lvl < 0 || lvl < limit_level {
+                break
+            }
+        }
+        let idx: u64 = sym * 256 + lvl.to_u64()
+        let k: i32 = if side == 0 {
+            ask_head[idx & (ask_head.len() - 1)]
+        } else {
+            bid_head[idx & (bid_head.len() - 1)]
+        }
+        let ku: u64 = k.to_u64() & (o.len() - 1)
+        let ord: ExOrder = o[ku]
+        let price: u64 = ex_price(sym, lvl.to_u64())
+        if ord.acct.to_u64() == acct {
+            let rem: u64 = ord.qty.to_u64()
+            ex_remove(k, mut o, mut bid_head, mut bid_tail, mut ask_head, mut ask_tail, mut best_bid, mut best_ask)
+            o[ku].qty = 0
+            let oa: u64 = ord.acct.to_u64() & (open_notional.len() - 1)
+            open_notional[oa] -= (rem * price).to_i64()
+            st.stp += 1
+            st.h = mix(st.h, 7)
+            st.h = mix(st.h, k.to_u64())
+            st.h = mix(st.h, rem)
+            continue
+        }
+        let qk: u64 = ord.qty.to_u64()
+        let fill: u64 = if qty < qk { qty } else { qk }
+        st.fills += 1
+        st.volume += fill
+        st.notional += fill * price
+        st.h = mix(st.h, 8)
+        st.h = mix(st.h, k.to_u64())
+        st.h = mix(st.h, price)
+        st.h = mix(st.h, fill)
+        qty -= fill
+        let rem: u64 = qk - fill
+        o[ku].qty = rem.to_u16()
+        let oa: u64 = ord.acct.to_u64() & (open_notional.len() - 1)
+        open_notional[oa] -= (fill * price).to_i64()
+        if rem == 0 {
+            ex_remove(k, mut o, mut bid_head, mut bid_tail, mut ask_head, mut ask_tail, mut best_bid, mut best_ask)
+            o[ku].qty = 0
+        }
+    }
+    qty
+}
+
+@overflow(wrap)
+fn run_exchange(n: u64) -> ExOut {
+    let cap: u64 = pow2_ceil(n)
+    let ovec: Vec<ExOrder> = Vec.filled(cap, ExOrder { prev: -1, next: -1, qty: 0, sym: 0, side: 0, acct: 0, level: 0, active: 0 })
+    let orders: [ExOrder] = ovec.view_of_mut()
+    exchange_core(n, mut orders)
+}
+
+@overflow(wrap)
+fn exchange_core(n: u64, mut orders: [ExOrder]) -> ExOut requires orders.len() >= 1 {
+    let bid_head: [i32; 2048] = [-1; 2048]
+    let bid_tail: [i32; 2048] = [-1; 2048]
+    let ask_head: [i32; 2048] = [-1; 2048]
+    let ask_tail: [i32; 2048] = [-1; 2048]
+    let best_bid: [i32; 8] = [-1; 8]
+    let best_ask: [i32; 8] = [256; 8]
+    let open_notional: [i64; 256] = [0; 256]
+
+    let accepted: u64 = 0
+    let rejected: u64 = 0
+    let cancelled: u64 = 0
+    let replaced: u64 = 0
+    let st = ExState { fills: 0, stp: 0, volume: 0, notional: 0, h: H0, md: H0 }
+
+    let g_h0: u64 = 1013904223
+    let g_sym: u64 = 37
+    let g_lvl: u64 = 12345
+    let g_acct: u64 = 17
+    for i in 0..n {
+        let h0: u64 = g_h0
+        let kind: u64 = (h0 >> 16) % 100
+        let sym: u64 = (g_sym >> 16) & 7
+        let side: u64 = i & 1
+        let qty: u64 = 1 + (h0 % EX_MAX_QTY)
+        let level: u64 = (g_lvl >> 16) & 255
+        let acct: u64 = (g_acct >> 16) & 255
+        g_h0 += 2654435761
+        g_sym += 2246822519
+        g_lvl += 1103515245
+        g_acct += 3266489917
+        let i_i: i32 = i.to_i32()
+        let level_i: i32 = level.to_i32()
+        let symi: u64 = sym & 7
+
+        if kind < 55 {
+            if qty < 1 || qty > EX_MAX_QTY || level >= EX_LEVELS || acct >= EX_ACCOUNTS {
+                rejected += 1
+                st.h = mix(st.h, 1)
+                st.h = mix(st.h, 1)
+            } else {
+                let price: u64 = ex_price(sym, level)
+                let order_notional: u64 = qty * price
+                let ai: u64 = acct & (open_notional.len() - 1)
+                if order_notional > MAX_ORDER_NOTIONAL || open_notional[ai] + order_notional.to_i64() > ACCOUNT_LIMIT {
+                    rejected += 1
+                    st.h = mix(st.h, 1)
+                    st.h = mix(st.h, 5)
+                } else {
+                    accepted += 1
+                    st.h = mix(st.h, 2)
+                    st.h = mix(st.h, i)
+                    st.h = mix(st.h, price)
+                    st.h = mix(st.h, qty)
+                    st.h = mix(st.h, acct)
+                    st.h = mix(st.h, sym * 2 + side)
+                    let rem: u64 = ex_match(i_i, sym, side, acct, level_i, qty, mut st, mut orders, mut bid_head, mut bid_tail, mut ask_head, mut ask_tail, mut best_bid, mut best_ask, mut open_notional)
+                    if rem > 0 {
+                        ex_rest(i_i, sym, side, acct, level, rem, mut orders, mut bid_head, mut bid_tail, mut ask_head, mut ask_tail, mut best_bid, mut best_ask, mut open_notional)
+                    }
+                }
+            }
+        } else if kind < 65 {
+            accepted += 1
+            st.h = mix(st.h, 3)
+            st.h = mix(st.h, i)
+            st.h = mix(st.h, qty)
+            st.h = mix(st.h, sym * 2 + side)
+            let lim: i32 = if side == 0 { 256 } else { -1 }
+            let rem: u64 = ex_match(i_i, sym, side, acct, lim, qty, mut st, mut orders, mut bid_head, mut bid_tail, mut ask_head, mut ask_tail, mut best_bid, mut best_ask, mut open_notional)
+            if rem > 0 {
+                st.h = mix(st.h, 9)
+                st.h = mix(st.h, i)
+                st.h = mix(st.h, rem)
+            }
+        } else if kind < 80 {
+            let target: i64 = if i > 0 { (((i * 1664525 + 1013904223) >> 16) % i).to_i64() } else { -1 }
+            if target < 0 || orders[target.to_u64() & (orders.len() - 1)].active == 0 {
+                rejected += 1
+                st.h = mix(st.h, 1)
+                st.h = mix(st.h, 2)
+            } else {
+                let k: i32 = target.to_i32()
+                let tu: u64 = target.to_u64() & (orders.len() - 1)
+                let ord: ExOrder = orders[tu]
+                let oldq: u64 = ord.qty.to_u64()
+                let oldp: u64 = ex_price(ord.sym.to_u64(), ord.level.to_u64())
+                let oldacct: u64 = ord.acct.to_u64()
+                ex_remove(k, mut orders, mut bid_head, mut bid_tail, mut ask_head, mut ask_tail, mut best_bid, mut best_ask)
+                orders[tu].qty = 0
+                let oa: u64 = oldacct & (open_notional.len() - 1)
+                open_notional[oa] -= (oldq * oldp).to_i64()
+                cancelled += 1
+                st.h = mix(st.h, 6)
+                st.h = mix(st.h, target.to_u64())
+                st.h = mix(st.h, oldq)
+                st.h = mix(st.h, oldp)
+            }
+        } else if kind < 90 {
+            let target: i64 = if i > 0 { (((i * 1664525 + 1013904223) >> 16) % i).to_i64() } else { -1 }
+            if target < 0 || orders[target.to_u64() & (orders.len() - 1)].active == 0 {
+                rejected += 1
+                st.h = mix(st.h, 1)
+                st.h = mix(st.h, 3)
+            } else {
+                let k: i32 = target.to_i32()
+                let tu: u64 = target.to_u64() & (orders.len() - 1)
+                let ord: ExOrder = orders[tu]
+                let oldq: u64 = ord.qty.to_u64()
+                let oldp: u64 = ex_price(ord.sym.to_u64(), ord.level.to_u64())
+                let oldacct: u64 = ord.acct.to_u64()
+                let base_sym: u64 = ord.sym.to_u64()
+                let base_side: u64 = ord.side.to_u64()
+                let new_price: u64 = ex_price(base_sym, level)
+                let oa: u64 = oldacct & (open_notional.len() - 1)
+                let base_open: i64 = open_notional[oa] - (oldq * oldp).to_i64()
+                let new_notional: u64 = qty * new_price
+                if new_notional > MAX_ORDER_NOTIONAL || base_open + new_notional.to_i64() > ACCOUNT_LIMIT {
+                    rejected += 1
+                    st.h = mix(st.h, 1)
+                    st.h = mix(st.h, 4)
+                } else {
+                    ex_remove(k, mut orders, mut bid_head, mut bid_tail, mut ask_head, mut ask_tail, mut best_bid, mut best_ask)
+                    orders[tu].qty = 0
+                    open_notional[oa] = base_open
+                    replaced += 1
+                    st.h = mix(st.h, 5)
+                    st.h = mix(st.h, target.to_u64())
+                    st.h = mix(st.h, new_price)
+                    st.h = mix(st.h, qty)
+                    let rem: u64 = ex_match(k, base_sym, base_side, oldacct, level_i, qty, mut st, mut orders, mut bid_head, mut bid_tail, mut ask_head, mut ask_tail, mut best_bid, mut best_ask, mut open_notional)
+                    if rem > 0 {
+                        ex_rest(k, base_sym, base_side, oldacct, level, rem, mut orders, mut bid_head, mut bid_tail, mut ask_head, mut ask_tail, mut best_bid, mut best_ask, mut open_notional)
+                    }
+                }
+            }
+        } else if kind < 95 {
+            let price: u64 = ex_price(sym, level)
+            let order_notional: u64 = qty * price
+            let ai: u64 = acct & (open_notional.len() - 1)
+            if order_notional > MAX_ORDER_NOTIONAL || open_notional[ai] + order_notional.to_i64() > ACCOUNT_LIMIT {
+                rejected += 1
+                st.h = mix(st.h, 1)
+                st.h = mix(st.h, 5)
+            } else {
+                accepted += 1
+                st.h = mix(st.h, 4)
+                st.h = mix(st.h, i)
+                st.h = mix(st.h, price)
+                st.h = mix(st.h, qty)
+                st.h = mix(st.h, acct)
+                st.h = mix(st.h, sym * 2 + side)
+                let rem: u64 = ex_match(i_i, sym, side, acct, level_i, qty, mut st, mut orders, mut bid_head, mut bid_tail, mut ask_head, mut ask_tail, mut best_bid, mut best_ask, mut open_notional)
+                if rem > 0 {
+                    st.h = mix(st.h, 9)
+                    st.h = mix(st.h, i)
+                    st.h = mix(st.h, rem)
+                }
+            }
+        } else {
+            rejected += 1
+            st.h = mix(st.h, 1)
+            st.h = mix(st.h, 1)
+        }
+        st.md = mix(st.md, symi + 1)
+        st.md = mix(st.md, (best_bid[symi] + 1).to_u64())
+        st.md = mix(st.md, best_ask[symi].to_u64())
+    }
+
+    ExOut { accepted, rejected, fills: st.fills, cancelled, replaced, stp: st.stp, volume: st.volume, notional: st.notional, md: st.md, checksum: st.h }
+}
+
+// ---------------- latency ----------------
+
+@derive(Copy)
+struct LatOut {
+    p50: u64
+    p99: u64
+    p999: u64
+    p9999: u64
+    checksum: u64
+}
+
+@overflow(wrap)
+fn latency_core(n: u64, mut st: [u32], mut samples: [u64]) -> u64 requires st.len() >= n && samples.len() >= n {
+    let bid_head: [u32; 1024] = [0; 1024]
+    let bid_tail: [u32; 1024] = [0; 1024]
+    let ask_head: [u32; 1024] = [0; 1024]
+    let ask_tail: [u32; 1024] = [0; 1024]
+
+    let best_bid: i32 = -1
+    let best_ask: i32 = 1024
+    let trades: u64 = 0
+    let volume: u64 = 0
+    let notional: u64 = 0
+    let h: u64 = H0
+    let g_qty: u64 = 12345
+    let g_lvl: u64 = 1013904223
+
+    for i in 0..n {
+        let t0: u64 = std.perf.now_ns()
+        let qty_i0: u32 = (1 + ((g_qty >> 16) % 100)).to_u32()
+        let level: u64 = (g_lvl >> 16) & 1023
+        g_qty += 1103515245
+        g_lvl += 2654435761
+        let level_i: i32 = level.to_i32()
+        let i_i: i32 = i.to_i32()
+        let side: u64 = i & 1
+        if side == 0 {
+            let qty_i: u32 = qty_i0
+            while qty_i > 0 && best_ask < 1024 && best_ask <= level_i {
+                let ba: u64 = best_ask.to_u64()
+                let jp1: u32 = ask_head[ba & 1023]
+                let ju: u64 = (jp1 - 1).to_u64()
+                let word: u32 = st[ju]
+                let qj: u32 = word & 127
+                let fill: u32 = if qty_i < qj { qty_i } else { qj }
+                let trade_price: u64 = BASE_PRICE + ba
+                trades += 1
+                volume += fill.to_u64()
+                notional += fill.to_u64() * trade_price
+                h = (h ^ trade_price) * P
+                h = (h ^ fill.to_u64()) * P
+                qty_i -= fill
+                let rem: u32 = qj - fill
+                if rem == 0 {
+                    let nx: u32 = word >> 7
+                    ask_head[ba & 1023] = nx
+                    if nx == 0 {
+                        ask_tail[ba & 1023] = 0
+                        while best_ask < 1024 && ask_head[best_ask.to_u64() & 1023] == 0 {
+                            best_ask += 1
+                        }
+                    }
+                } else {
+                    st[ju] = (word & 0xFFFFFF80) | rem
+                }
+            }
+            if qty_i > 0 {
+                let pv: u32 = bid_tail[level & 1023]
+                if pv == 0 {
+                    bid_head[level & 1023] = i_i.to_u32() + 1
+                } else {
+                    let pu: u64 = (pv - 1).to_u64()
+                    let pword: u32 = st[pu]
+                    st[pu] = (pword & 127) | ((i_i.to_u32() + 1) << 7)
+                }
+                bid_tail[level & 1023] = i_i.to_u32() + 1
+                st[i] = qty_i
+                if best_bid < level_i {
+                    best_bid = level_i
+                }
+            }
+        } else {
+            let qty_i: u32 = qty_i0
+            while qty_i > 0 && best_bid >= 0 && best_bid >= level_i {
+                let bb: u64 = best_bid.to_u64()
+                let jp1: u32 = bid_head[bb & 1023]
+                let ju: u64 = (jp1 - 1).to_u64()
+                let word: u32 = st[ju]
+                let qj: u32 = word & 127
+                let fill: u32 = if qty_i < qj { qty_i } else { qj }
+                let trade_price: u64 = BASE_PRICE + bb
+                trades += 1
+                volume += fill.to_u64()
+                notional += fill.to_u64() * trade_price
+                h = (h ^ trade_price) * P
+                h = (h ^ fill.to_u64()) * P
+                qty_i -= fill
+                let rem: u32 = qj - fill
+                if rem == 0 {
+                    let nx: u32 = word >> 7
+                    bid_head[bb & 1023] = nx
+                    if nx == 0 {
+                        bid_tail[bb & 1023] = 0
+                        while best_bid >= 0 && bid_head[best_bid.to_u64() & 1023] == 0 {
+                            best_bid -= 1
+                        }
+                    }
+                } else {
+                    st[ju] = (word & 0xFFFFFF80) | rem
+                }
+            }
+            if qty_i > 0 {
+                let pv: u32 = ask_tail[level & 1023]
+                if pv == 0 {
+                    ask_head[level & 1023] = i_i.to_u32() + 1
+                } else {
+                    let pu: u64 = (pv - 1).to_u64()
+                    let pword: u32 = st[pu]
+                    st[pu] = (pword & 127) | ((i_i.to_u32() + 1) << 7)
+                }
+                ask_tail[level & 1023] = i_i.to_u32() + 1
+                st[i] = qty_i
+                if best_ask > level_i {
+                    best_ask = level_i
+                }
+            }
+        }
+        let t1: u64 = std.perf.now_ns()
+        samples[i] = t1 - t0
+    }
+
+    for level in 0..LEVELS {
+        let p0: u32 = bid_head[level & 1023]
+        let p: u32 = p0
+        while p != 0 {
+            let ju: u64 = (p - 1).to_u64()
+            let word: u32 = st[ju]
+            h = (h ^ 1) * P
+            h = (h ^ level) * P
+            h = (h ^ ju) * P
+            h = (h ^ (word & 127).to_u64()) * P
+            p = word >> 7
+        }
+    }
+    for level in 0..LEVELS {
+        let p0: u32 = ask_head[level & 1023]
+        let p: u32 = p0
+        while p != 0 {
+            let ju: u64 = (p - 1).to_u64()
+            let word: u32 = st[ju]
+            h = (h ^ 2) * P
+            h = (h ^ level) * P
+            h = (h ^ ju) * P
+            h = (h ^ (word & 127).to_u64()) * P
+            p = word >> 7
+        }
+    }
+    h
+}
+
+@overflow(wrap)
+fn run_latency(n: u64) -> LatOut {
+    let svec: Vec<u32> = Vec.filled(n, 0)
+    let st: [u32] = svec.view_of_mut()
+    let smvec: Vec<u64> = Vec.filled(n, 0)
+    let samples: [u64] = smvec.view_of_mut()
+    let checksum: u64 = latency_core(n, mut st, mut samples)
+    std.slice.sort_u64(mut samples)
+    let i50: u64 = (n * 50 + 99) / 100 - 1
+    let i99: u64 = (n * 99 + 99) / 100 - 1
+    let i999: u64 = (n * 999 + 999) / 1000 - 1
+    let i9999: u64 = (n * 9999 + 9999) / 10000 - 1
+    LatOut { p50: samples[i50], p99: samples[i99], p999: samples[i999], p9999: samples[i9999], checksum }
+}
+
+// ---------------- parse ----------------
+
+@derive(Copy)
+struct ParseOut {
+    accepted: u64
+    rejected: u64
+    newc: u64
+    cancelc: u64
+    checksum: u64
+}
+
+@inline(always)
+@overflow(wrap)
+fn fnv20(w0: u64, w1: u64, w2: u64) -> u32 {
+    let c: u32 = 2166136261
+    c = (c ^ (w0 & 255).to_u32()) * 16777619
+    c = (c ^ ((w0 >> 8) & 255).to_u32()) * 16777619
+    c = (c ^ ((w0 >> 16) & 255).to_u32()) * 16777619
+    c = (c ^ ((w0 >> 24) & 255).to_u32()) * 16777619
+    c = (c ^ ((w0 >> 32) & 255).to_u32()) * 16777619
+    c = (c ^ ((w0 >> 40) & 255).to_u32()) * 16777619
+    c = (c ^ ((w0 >> 48) & 255).to_u32()) * 16777619
+    c = (c ^ ((w0 >> 56) & 255).to_u32()) * 16777619
+    c = (c ^ (w1 & 255).to_u32()) * 16777619
+    c = (c ^ ((w1 >> 8) & 255).to_u32()) * 16777619
+    c = (c ^ ((w1 >> 16) & 255).to_u32()) * 16777619
+    c = (c ^ ((w1 >> 24) & 255).to_u32()) * 16777619
+    c = (c ^ ((w1 >> 32) & 255).to_u32()) * 16777619
+    c = (c ^ ((w1 >> 40) & 255).to_u32()) * 16777619
+    c = (c ^ ((w1 >> 48) & 255).to_u32()) * 16777619
+    c = (c ^ ((w1 >> 56) & 255).to_u32()) * 16777619
+    c = (c ^ (w2 & 255).to_u32()) * 16777619
+    c = (c ^ ((w2 >> 8) & 255).to_u32()) * 16777619
+    c = (c ^ ((w2 >> 16) & 255).to_u32()) * 16777619
+    c = (c ^ ((w2 >> 24) & 255).to_u32()) * 16777619
+    c
+}
+
+@derive(Copy)
+struct RecordWords {
+    w0: u64
+    w1: u64
+    w2: u64
+}
+
+@derive(Copy)
+struct GenState {
+    sym: u64
+    price: u64
+    qty: u64
+    acct: u64
+}
+
+@inline(always)
+@overflow(wrap)
+fn parse_gen_one(i: u64, mut gs: GenState) -> RecordWords {
+    let typ0: u64 = if i % 5 == 0 { 2 } else { 1 }
+    let typ: u64 = if i % 13 == 12 { 0 } else { typ0 }
+    let side: u64 = i & 1
+    let sym: u64 = (gs.sym >> 16) & 7
+    let acct: u64 = (gs.acct >> 16) & 255
+    let oid: u32 = i.to_u32()
+    let price0: u64 = 100000 + sym * 10000 + ((gs.price >> 16) & 255)
+    let price: u64 = if i % 19 == 18 { 0 } else { price0 }
+    let qty0: u64 = 1 + ((gs.qty >> 16) % 1000)
+    let qty: u64 = if i % 17 == 16 { 0 } else { qty0 }
+    gs.sym += 2654435761
+    gs.price += 1103515245
+    gs.qty += 3266489917
+    gs.acct += 2246822519
+    let w0: u64 = typ | (side << 8) | (sym << 16) | (oid.to_u64() << 32)
+    let w1: u64 = price | (qty << 32)
+    RecordWords { w0, w1, w2: acct }
+}
+
+@overflow(wrap)
+fn parse_generate(n: u64, mut buf: [u8]) requires buf.len() >= n * 24 {
+    let gs = GenState { sym: 0, price: 0, qty: 0, acct: 0 }
+    let i: u64 = 0
+    while i < n {
+        let r = parse_gen_one(i, mut gs)
+        let c0: u32 = fnv20(r.w0, r.w1, r.w2)
+        let cc: u32 = if i % 10 == 9 { c0 + 1 } else { c0 }
+        let off: u64 = i * 24
+        std.bytes.store_u64_le_slice(mut buf, off, r.w0)
+        std.bytes.store_u64_le_slice(mut buf, off + 8, r.w1)
+        std.bytes.store_u64_le_slice(mut buf, off + 16, r.w2 | (cc.to_u64() << 32))
+        i += 1
+    }
+}
+
+@derive(Copy)
+struct ScanAcc {
+    accepted: u64
+    rejected: u64
+    newc: u64
+    cancelc: u64
+    h: u64
+}
+
+@inline(always)
+@overflow(wrap)
+fn parse_scan_one(w0: u64, w1: u64, w2: u64, c: u32, mut acc: ScanAcc) {
+    let typ: u32 = (w0 & 255).to_u32()
+    let side: u32 = ((w0 >> 8) & 255).to_u32()
+    let sym: u32 = ((w0 >> 16) & 255).to_u32()
+    let acct: u32 = (w2 & 0xFFFFFFFF).to_u32()
+    let stored: u32 = (w2 >> 32).to_u32()
+    let oid: u32 = (w0 >> 32).to_u32()
+    let price: u32 = (w1 & 0xFFFFFFFF).to_u32()
+    let qty: u32 = (w1 >> 32).to_u32()
+    let f0: u64 = if c == stored { 1 } else { 0 }
+    let f1: u64 = if (typ - 1) <= 1 { 1 } else { 0 }
+    let f2: u64 = if side <= 1 { 1 } else { 0 }
+    let f3: u64 = if sym < 8 { 1 } else { 0 }
+    let f4: u64 = if acct < 256 { 1 } else { 0 }
+    let f5: u64 = if (qty - 1) <= 999 { 1 } else { 0 }
+    let f6: u64 = if (price - 100000) <= 70255 { 1 } else { 0 }
+    let ok: bool = (f0 & f1 & f2 & f3 & f4 & f5 & f6) == 1
+    if !ok {
+        acc.rejected += 1
+    } else {
+        acc.accepted += 1
+        if typ == 1 {
+            acc.newc += 1
+        } else {
+            acc.cancelc += 1
+        }
+        let h0: u64 = acc.h
+        let h1: u64 = (h0 ^ typ.to_u64()) * P
+        let h2: u64 = (h1 ^ side.to_u64()) * P
+        let h3: u64 = (h2 ^ sym.to_u64()) * P
+        let h4: u64 = (h3 ^ acct.to_u64()) * P
+        let h5: u64 = (h4 ^ oid.to_u64()) * P
+        let h6: u64 = (h5 ^ price.to_u64()) * P
+        acc.h = (h6 ^ qty.to_u64()) * P
+    }
+}
+
+@overflow(wrap)
+fn parse_scan(n: u64, buf: [u8]) -> ParseOut requires buf.len() >= n * 24 {
+    let acc = ScanAcc { accepted: 0, rejected: 0, newc: 0, cancelc: 0, h: H0 }
+    let i: u64 = 0
+    while i < n {
+        let off: u64 = i * 24
+        let w0: u64 = std.bytes.load_u64_le(buf, off)
+        let w1: u64 = std.bytes.load_u64_le(buf, off + 8)
+        let w2: u64 = std.bytes.load_u64_le(buf, off + 16)
+        let c: u32 = fnv20(w0, w1, w2)
+        parse_scan_one(w0, w1, w2, c, mut acc)
+        i += 1
+    }
+    ParseOut { accepted: acc.accepted, rejected: acc.rejected, newc: acc.newc, cancelc: acc.cancelc, checksum: acc.h }
+}
+
+@overflow(wrap)
+fn run_parse(n: u64) -> ParseOut {
+    let total: u64 = n * 24
+    let bufv: Vec<u8> = Vec.filled(total, 0)
+    let buf: [u8] = bufv.view_of_mut()
+    parse_generate(n, mut buf)
+    parse_scan(n, buf)
+}
+
+// ---------------- settle2 ----------------
+
+const S2_ACCOUNTS: u64 = 4096
+const S2_USERS: u64 = 4095
+const S2_FEE: u64 = 4095
+const S2_BATCH: u64 = 65536
+const S2_INITIAL: i64 = 1000000
+
+@derive(Copy)
+struct Settle2Out {
+    accepted: u64
+    rejected: u64
+    duplicates: u64
+    insufficient: u64
+    selfc: u64
+    postings: u64
+    netted: u64
+    checksum: u64
+}
+
+@overflow(wrap)
+fn run_settle2(n: u64) -> Settle2Out {
+    let svec: Vec<u8> = Vec.filled(n, 0)
+    let seen: [u8] = svec.view_of_mut()
+    settle2_core(n, mut seen)
+}
+
+@overflow(wrap)
+fn settle2_core(n: u64, mut seen: [u8]) -> Settle2Out requires seen.len() >= n {
+    let balances: [i64; 4096] = [S2_INITIAL; 4096]
+    let pending: [i64; 4096] = [0; 4096]
+
+    let accepted: u64 = 0
+    let rejected: u64 = 0
+    let duplicates: u64 = 0
+    let insufficient: u64 = 0
+    let selfc: u64 = 0
+    let postings: u64 = 0
+    let netted: u64 = 0
+    let g_buy: u64 = 17
+    let g_sell: u64 = 37
+    let g_amt: u64 = 12345
+    let start: u64 = 0
+    while start < n {
+        let end: u64 = start + 65536
+        let end2: u64 = if end > n { n } else { end }
+        let g_b: u64 = g_buy
+        let g_s: u64 = g_sell
+        let g_a: u64 = g_amt
+        let i: u64 = start
+        while i < end2 {
+            let txn_id: u64 = if i > 0 && i % 23 == 22 { i - 1 } else { i }
+            if seen[txn_id] != 0 {
+                duplicates += 1
+                rejected += 1
+            } else {
+                seen[txn_id] = 1
+                let buyer: u64 = ((g_b >> 16) % S2_USERS)
+                let seller: u64 = ((g_s >> 16) % S2_USERS)
+                let amount: u64 = 1 + ((g_a >> 16) % 1000000)
+                if buyer == seller {
+                    selfc += 1
+                    rejected += 1
+                } else {
+                    let fee: u64 = amount / 1000
+                    let total: u64 = amount + fee
+                    let avail: i64 = balances[buyer] + pending[buyer]
+                    if avail < total.to_i64() {
+                        insufficient += 1
+                        rejected += 1
+                    } else {
+                        pending[buyer] -= total.to_i64()
+                        pending[seller] += amount.to_i64()
+                        pending[S2_FEE] += fee.to_i64()
+                        accepted += 1
+                    }
+                }
+            }
+            g_b += 2654435761
+            g_s += 2246822519
+            g_a += 1103515245
+            i += 1
+        }
+        g_buy = g_b
+        g_sell = g_s
+        g_amt = g_a
+        for a in 0..4096 {
+            let p: i64 = pending[a]
+            if p != 0 {
+                balances[a] += p
+                if p > 0 {
+                    netted += p.to_u64()
+                }
+                postings += 1
+                pending[a] = 0
+            }
+        }
+        start = end2
+    }
+    let h: u64 = H0
+    for a in 0..4096 {
+        h = mix(h, balances[a].to_u64())
+    }
+    Settle2Out { accepted, rejected, duplicates, insufficient, selfc, postings, netted, checksum: h }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let mode: str = if args.len() >= 1 { args[0] } else { "" }
+    let default_n: u64 = if mode == "match" || mode == "settle" || mode == "settle2" { 5000000 } else { 1000000 }
+    let n: u64 = if args.len() >= 2 {
+        std.num.parse_u64(args[1]) ?? default_n
+    } else {
+        default_n
+    }
+    let b = std.bytes.Bytes.with_capacity(256)
+    if mode == "match" {
+        let r = run_match(n)
+        b.push_str("match ")
+        b.push_u64(n)
+        b.push_str(" trades=")
+        b.push_u64(r.trades)
+        b.push_str(" volume=")
+        b.push_u64(r.volume)
+        b.push_str(" notional=")
+        b.push_u64(r.notional)
+        b.push_str(" checksum=")
+        b.push_u64(r.checksum)
+        b.push_byte('\n')
+    } else if mode == "settle" {
+        let r = run_settle(n)
+        b.push_str("settle ")
+        b.push_u64(n)
+        b.push_str(" postings=")
+        b.push_u64(r.postings)
+        b.push_str(" netted=")
+        b.push_u64(r.netted)
+        b.push_str(" checksum=")
+        b.push_u64(r.checksum)
+        b.push_byte('\n')
+    } else if mode == "exchange" {
+        let r = run_exchange(n)
+        b.push_str("exchange ")
+        b.push_u64(n)
+        b.push_str(" accepted=")
+        b.push_u64(r.accepted)
+        b.push_str(" rejected=")
+        b.push_u64(r.rejected)
+        b.push_str(" fills=")
+        b.push_u64(r.fills)
+        b.push_str(" cancelled=")
+        b.push_u64(r.cancelled)
+        b.push_str(" replaced=")
+        b.push_u64(r.replaced)
+        b.push_str(" stp=")
+        b.push_u64(r.stp)
+        b.push_str(" volume=")
+        b.push_u64(r.volume)
+        b.push_str(" notional=")
+        b.push_u64(r.notional)
+        b.push_str(" md=")
+        b.push_u64(r.md)
+        b.push_str(" checksum=")
+        b.push_u64(r.checksum)
+        b.push_byte('\n')
+    } else if mode == "latency" {
+        let r = run_latency(n)
+        b.push_str("latency ")
+        b.push_u64(n)
+        b.push_str(" p50_ns=")
+        b.push_u64(r.p50)
+        b.push_str(" p99_ns=")
+        b.push_u64(r.p99)
+        b.push_str(" p999_ns=")
+        b.push_u64(r.p999)
+        b.push_str(" p9999_ns=")
+        b.push_u64(r.p9999)
+        b.push_str(" checksum=")
+        b.push_u64(r.checksum)
+        b.push_byte('\n')
+    } else if mode == "parse" {
+        let r = run_parse(n)
+        b.push_str("parse ")
+        b.push_u64(n)
+        b.push_str(" accepted=")
+        b.push_u64(r.accepted)
+        b.push_str(" rejected=")
+        b.push_u64(r.rejected)
+        b.push_str(" new=")
+        b.push_u64(r.newc)
+        b.push_str(" cancel=")
+        b.push_u64(r.cancelc)
+        b.push_str(" checksum=")
+        b.push_u64(r.checksum)
+        b.push_byte('\n')
+    } else if mode == "settle2" {
+        let r = run_settle2(n)
+        b.push_str("settle2 ")
+        b.push_u64(n)
+        b.push_str(" accepted=")
+        b.push_u64(r.accepted)
+        b.push_str(" rejected=")
+        b.push_u64(r.rejected)
+        b.push_str(" duplicates=")
+        b.push_u64(r.duplicates)
+        b.push_str(" insufficient=")
+        b.push_u64(r.insufficient)
+        b.push_str(" self=")
+        b.push_u64(r.selfc)
+        b.push_str(" postings=")
+        b.push_u64(r.postings)
+        b.push_str(" netted=")
+        b.push_u64(r.netted)
+        b.push_str(" checksum=")
+        b.push_u64(r.checksum)
+        b.push_byte('\n')
+    } else {
+        return 2
+    }
+    std.sys.Stdio.write_out(b.view_of())?
+    0
+}

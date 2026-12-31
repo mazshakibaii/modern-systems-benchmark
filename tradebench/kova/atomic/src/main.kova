@@ -1,0 +1,764 @@
+import std
+import std::math
+import std::stdout
+
+const HASH_P: u64 = 1099511628211
+const HASH_H0: u64 = 14695981039346656037
+const SYMBOLS: usize = 8
+const LEVELS: usize = 256
+const USERS: usize = 255
+const ACCOUNTS: usize = 256
+const FEE: usize = 255
+const FEE_DIV: u64 = 1000
+const TOTAL_LEVELS: usize = 2048
+const BIT_WORDS: usize = 32
+const INITIAL_CASH: i64 = 1_000_000_000
+const INITIAL_POS: i64 = 1_000_000
+
+fn mix_hash_p(h: u64, x: u64, p: u64) u64 {
+    return (h ^ x) *% p
+}
+
+fn atomic_price(sym: usize, level: usize) u64 {
+    return 100000 +% u64(sym) *% 10000 +% u64(level)
+}
+
+fn encode_meta(sym: usize, side: usize, level: usize, acct: usize) u32 {
+    return u32(sym) | (u32(side) << 3) | (u32(level) << 4) | (u32(acct) << 12)
+}
+
+struct AtomicState {
+    ometa: List<u32>,
+    oqty: List<u32>,
+    ohold: List<u64>,
+    oprev: List<i32>,
+    onext: List<i32>,
+    oactive: List<u8>,
+    bid_head: [TOTAL_LEVELS]i32,
+    bid_tail: [TOTAL_LEVELS]i32,
+    ask_head: [TOTAL_LEVELS]i32,
+    ask_tail: [TOTAL_LEVELS]i32,
+    bid_bits: [BIT_WORDS]u64,
+    ask_bits: [BIT_WORDS]u64,
+    best_bid: [SYMBOLS]i32,
+    best_ask: [SYMBOLS]i32,
+    cash: [ACCOUNTS]i64,
+    cash_hold: [ACCOUNTS]i64,
+    pos: [TOTAL_LEVELS]i64,
+    pos_hold: [TOTAL_LEVELS]i64,
+    h: u64,
+    fills: u64,
+    volume: u64,
+    notional: u64,
+    fees: u64,
+    stp: u64,
+    mult: u64,
+}
+
+fn AtomicState.new(n: usize) AtomicState {
+    let mult: u64 = HASH_P +% (u64(n) >> 63)
+    var b: AtomicState = AtomicState{
+        ometa: List<u32>.filled(n, 0),
+        oqty: List<u32>.filled(n, 0),
+        ohold: List<u64>.filled(n, 0),
+        oprev: List<i32>.filled(n, -1),
+        onext: List<i32>.filled(n, -1),
+        oactive: List<u8>.filled(n, 0),
+        bid_head: [TOTAL_LEVELS]i32.filled(-1),
+        bid_tail: [TOTAL_LEVELS]i32.filled(-1),
+        ask_head: [TOTAL_LEVELS]i32.filled(-1),
+        ask_tail: [TOTAL_LEVELS]i32.filled(-1),
+        bid_bits: [BIT_WORDS]u64.filled(0),
+        ask_bits: [BIT_WORDS]u64.filled(0),
+        best_bid: [SYMBOLS]i32.filled(-1),
+        best_ask: [SYMBOLS]i32.filled(256),
+        cash: [ACCOUNTS]i64.filled(0),
+        cash_hold: [ACCOUNTS]i64.filled(0),
+        pos: [TOTAL_LEVELS]i64.filled(0),
+        pos_hold: [TOTAL_LEVELS]i64.filled(0),
+        h: HASH_H0,
+        fills: 0,
+        volume: 0,
+        notional: 0,
+        fees: 0,
+        stp: 0,
+        mult: mult,
+    }
+    var a: usize = 0
+    for a < USERS {
+        b.cash[a] = INITIAL_CASH
+        var s: usize = 0
+        for s < SYMBOLS {
+            b.pos[a * SYMBOLS + s] = INITIAL_POS
+            s += 1
+        }
+        a += 1
+    }
+    return b
+}
+
+fn (b: AtomicState).next_ask_level(sym: usize, level: i32) i32 {
+    let base: usize = sym * 4
+    let start: i32 = level + 1
+    if start >= i32(LEVELS) {
+        return i32(LEVELS)
+    }
+    let start_u: usize = usize(start)
+    var wi: usize = start_u >> 6
+    let bit: u64 = u64(start_u & 63)
+    let mask: u64 = u64.MAX ^ ((u64(1) << bit) - 1)
+    var word: u64 = b.ask_bits[base + wi] & mask
+    if word != 0 {
+        return i32((wi << 6) + math::trailing_zeros(word))
+    }
+    wi += 1
+    for wi < 4 {
+        word = b.ask_bits[base + wi]
+        if word != 0 {
+            return i32((wi << 6) + math::trailing_zeros(word))
+        }
+        wi += 1
+    }
+    return i32(LEVELS)
+}
+
+fn (b: AtomicState).next_bid_level(sym: usize, level: i32) i32 {
+    let base: usize = sym * 4
+    let start: i32 = level - 1
+    if start < 0 {
+        return -1
+    }
+    let start_u: usize = usize(start)
+    var wi: i32 = i32(start_u >> 6)
+    let bit: u64 = u64(start_u & 63)
+    let mask: u64 = ((u64(1) << bit) *% 2) -% 1
+    var word: u64 = b.bid_bits[base + usize(wi)] & mask
+    if word != 0 {
+        return i32((wi << 6) + i32(63 - math::leading_zeros(word)))
+    }
+    wi -= 1
+    for wi >= 0 {
+        word = b.bid_bits[base + usize(wi)]
+        if word != 0 {
+            return i32((wi << 6) + i32(63 - math::leading_zeros(word)))
+        }
+        wi -= 1
+    }
+    return -1
+}
+
+fn (b: mut AtomicState)->remove_book(j_id: usize) {
+    let meta: u32 = b.ometa[j_id]
+    let sym: usize = usize(meta & 7)
+    let side: usize = usize((meta >> 3) & 1)
+    let lv: usize = usize((meta >> 4) & 255)
+    let idx: usize = sym * LEVELS + lv
+    let p: i32 = b.oprev[j_id]
+    let q: i32 = b.onext[j_id]
+    let bit_word: usize = sym * 4 + (lv >> 6)
+    let bit: u64 = u64(1) << u64(lv & 63)
+    if side == 0 {
+        if p == -1 {
+            b.bid_head[idx] = q
+        } else {
+            b.onext[usize(p)] = q
+        }
+        if q == -1 {
+            b.bid_tail[idx] = p
+        } else {
+            b.oprev[usize(q)] = p
+        }
+        if b.bid_head[idx] == -1 {
+            b.bid_bits[bit_word] &= ~bit
+            if b.best_bid[sym] == i32(lv) {
+                b.best_bid[sym] = b.next_bid_level(sym, i32(lv))
+            }
+        }
+    } else {
+        if p == -1 {
+            b.ask_head[idx] = q
+        } else {
+            b.onext[usize(p)] = q
+        }
+        if q == -1 {
+            b.ask_tail[idx] = p
+        } else {
+            b.oprev[usize(q)] = p
+        }
+        if b.ask_head[idx] == -1 {
+            b.ask_bits[bit_word] &= ~bit
+            if b.best_ask[sym] == i32(lv) {
+                b.best_ask[sym] = b.next_ask_level(sym, i32(lv))
+            }
+        }
+    }
+    b.oactive[j_id] = 0
+}
+
+fn (b: mut AtomicState)->rest_order(j_id: usize, sym: usize, side: usize, level: usize, qty: u32) {
+    let idx: usize = sym * LEVELS + level
+    let j32: i32 = i32(j_id)
+    b.oqty[j_id] = qty
+    b.oactive[j_id] = 1
+    let bit_word: usize = sym * 4 + (level >> 6)
+    let bit: u64 = u64(1) << u64(level & 63)
+    if side == 0 {
+        let prev: i32 = b.bid_tail[idx]
+        b.oprev[j_id] = prev
+        b.onext[j_id] = -1
+        if prev == -1 {
+            b.bid_head[idx] = j32
+        } else {
+            b.onext[usize(prev)] = j32
+        }
+        b.bid_tail[idx] = j32
+        b.bid_bits[bit_word] |= bit
+        if i32(level) > b.best_bid[sym] {
+            b.best_bid[sym] = i32(level)
+        }
+    } else {
+        let prev: i32 = b.ask_tail[idx]
+        b.oprev[j_id] = prev
+        b.onext[j_id] = -1
+        if prev == -1 {
+            b.ask_head[idx] = j32
+        } else {
+            b.onext[usize(prev)] = j32
+        }
+        b.ask_tail[idx] = j32
+        b.ask_bits[bit_word] |= bit
+        if i32(level) < b.best_ask[sym] {
+            b.best_ask[sym] = i32(level)
+        }
+    }
+}
+
+fn (b: mut AtomicState)->release_hold(j_id: usize) {
+    let meta: u32 = b.ometa[j_id]
+    let sym: usize = usize(meta & 7)
+    let side: usize = usize((meta >> 3) & 1)
+    let acct: usize = usize(meta >> 12)
+    let q: u32 = b.oqty[j_id]
+    if side == 0 {
+        let hd: u64 = b.ohold[j_id]
+        if hd != 0 {
+            let hv: i64 = i64.wrap(hd)
+            b.cash[acct] += hv
+            b.cash_hold[acct] -= hv
+            b.ohold[j_id] = 0
+        }
+    } else {
+        if q != 0 {
+            let pidx: usize = acct * SYMBOLS + sym
+            let qv: i64 = i64.wrap(q)
+            b.pos[pidx] += qv
+            b.pos_hold[pidx] -= qv
+        }
+    }
+    b.oqty[j_id] = 0
+}
+
+fn (b: mut AtomicState)->match_order(
+    in_id: usize,
+    sym: usize,
+    side: usize,
+    acct: usize,
+    limit_level: i32,
+    qty_in: u32,
+) u32 {
+    var qty: u32 = qty_in
+    var hh: u64 = b.h
+    var fills: u64 = b.fills
+    var volume: u64 = b.volume
+    var notional: u64 = b.notional
+    var fees: u64 = b.fees
+    var stp: u64 = b.stp
+    let mult: u64 = b.mult
+    for qty > 0 {
+        var lvl: i32 = 0
+        var idx: usize = 0
+        var k_id: i32 = 0
+        if side == 0 {
+            lvl = b.best_ask[sym]
+            if lvl >= i32(LEVELS) || lvl > limit_level {
+                break
+            }
+            idx = sym * LEVELS + usize(lvl)
+            k_id = b.ask_head[idx]
+        } else {
+            lvl = b.best_bid[sym]
+            if lvl < 0 || lvl < limit_level {
+                break
+            }
+            idx = sym * LEVELS + usize(lvl)
+            k_id = b.bid_head[idx]
+        }
+        let k: usize = usize(k_id)
+        let kmeta: u32 = b.ometa[k]
+        let kside: usize = usize((kmeta >> 3) & 1)
+        let kacct: usize = usize(kmeta >> 12)
+        if kacct == acct {
+            let remk: u32 = b.oqty[k]
+            b->release_hold(k)
+            b->remove_book(k)
+            stp += 1
+            hh = mix_hash_p(hh, 7, mult)
+            hh = mix_hash_p(hh, u64(k), mult)
+            hh = mix_hash_p(hh, u64(remk), mult)
+            continue
+        }
+        let kq: u32 = b.oqty[k]
+        var fill: u32 = qty
+        if kq < fill {
+            fill = kq
+        }
+        let tp: u64 = atomic_price(sym, usize(lvl))
+        let nt: u64 = u64(fill) *% tp
+        let fee: u64 = nt / FEE_DIV
+        let total: u64 = nt +% fee
+        var buyer: usize = 0
+        var seller: usize = 0
+        if side == 0 {
+            buyer = acct
+            seller = kacct
+            b.ohold[in_id] -= total
+        } else {
+            buyer = kacct
+            seller = acct
+            b.ohold[k] -= total
+        }
+        let total_i: i64 = i64.wrap(total)
+        let nt_i: i64 = i64.wrap(nt)
+        let fee_i: i64 = i64.wrap(fee)
+        b.cash_hold[buyer] -= total_i
+        b.cash[seller] += nt_i
+        b.cash[FEE] += fee_i
+        fees += fee
+        let pidx_s: usize = seller * SYMBOLS + sym
+        let pidx_b: usize = buyer * SYMBOLS + sym
+        let fill_i: i64 = i64.wrap(fill)
+        b.pos_hold[pidx_s] -= fill_i
+        b.pos[pidx_b] += fill_i
+        fills += 1
+        volume += u64(fill)
+        notional += nt
+        hh = mix_hash_p(hh, 8, mult)
+        hh = mix_hash_p(hh, u64(k), mult)
+        hh = mix_hash_p(hh, tp, mult)
+        hh = mix_hash_p(hh, u64(fill), mult)
+        hh = mix_hash_p(hh, nt, mult)
+        hh = mix_hash_p(hh, fee, mult)
+        hh = mix_hash_p(hh, u64(buyer), mult)
+        hh = mix_hash_p(hh, u64(seller), mult)
+        qty -= fill
+        let nkq: u32 = kq - fill
+        b.oqty[k] = nkq
+        if nkq == 0 {
+            if kside == 0 {
+                let hd: u64 = b.ohold[k]
+                if hd != 0 {
+                    let hv: i64 = i64.wrap(hd)
+                    b.cash[kacct] += hv
+                    b.cash_hold[kacct] -= hv
+                    b.ohold[k] = 0
+                }
+            }
+            b->remove_book(k)
+        }
+    }
+    b.h = hh
+    b.fills = fills
+    b.volume = volume
+    b.notional = notional
+    b.fees = fees
+    b.stp = stp
+    b.oqty[in_id] = qty
+    return qty
+}
+
+fn run_atomic(n: usize, io: std::Io) !std::IoError {
+    var b: AtomicState = AtomicState.new(n)
+    let mult: u64 = b.mult
+    var h: u64 = HASH_H0
+    var md: u64 = HASH_H0
+    var rejected: u64 = 0
+    var cancelled: u64 = 0
+    var replaced: u64 = 0
+    var i: usize = 0
+    for i < n {
+        let iu: u64 = u64(i)
+        let h0: u64 = iu *% 2654435761 +% 1013904223
+        let kind: u64 = (h0 >> 16) % 100
+        let sym: usize = usize(((iu *% 2246822519 +% 37) >> 16) & 7)
+        let side: usize = i & 1
+        let qty: u32 = u32(1 +% (h0 % 1000))
+        let level: usize = usize(((iu *% 1103515245 +% 12345) >> 16) & 255)
+        let acct: usize = usize(((iu *% 3266489917 +% 17) >> 16) % 255)
+
+        if kind < 55 {
+            let price: u64 = atomic_price(sym, level)
+            let nt: u64 = u64(qty) *% price
+            let req: u64 = nt +% (nt / FEE_DIV)
+            var ok: bool = true
+            if side == 0 {
+                if b.cash[acct] < i64.wrap(req) {
+                    ok = false
+                }
+            } else {
+                let pidx: usize = acct * SYMBOLS + sym
+                if b.pos[pidx] < i64.wrap(qty) {
+                    ok = false
+                }
+            }
+            if !ok {
+                rejected += 1
+                h = mix_hash_p(h, 1, mult)
+                h = mix_hash_p(h, 5, mult)
+            } else {
+                if side == 0 {
+                    b.cash[acct] -= i64.wrap(req)
+                    b.cash_hold[acct] += i64.wrap(req)
+                    b.ohold[i] = req
+                } else {
+                    let pidx: usize = acct * SYMBOLS + sym
+                    b.pos[pidx] -= i64.wrap(qty)
+                    b.pos_hold[pidx] += i64.wrap(qty)
+                    b.ohold[i] = 0
+                }
+                b.ometa[i] = encode_meta(sym, side, level, acct)
+                b.oqty[i] = qty
+                h = mix_hash_p(h, 2, mult)
+                h = mix_hash_p(h, iu, mult)
+                h = mix_hash_p(h, price, mult)
+                h = mix_hash_p(h, u64(qty), mult)
+                h = mix_hash_p(h, u64(acct), mult)
+                h = mix_hash_p(h, u64(sym * 2 + side), mult)
+                var rem: u32 = qty
+                if side == 0 {
+                    let askl: i32 = b.best_ask[sym]
+                    if askl < i32(LEVELS) && askl <= i32(level) {
+                        b.h = h
+                        rem = b->match_order(i, sym, side, acct, i32(level), qty)
+                        h = b.h
+                    } else {
+                        b.oqty[i] = qty
+                    }
+                } else {
+                    let bidl: i32 = b.best_bid[sym]
+                    if bidl >= 0 && bidl >= i32(level) {
+                        b.h = h
+                        rem = b->match_order(i, sym, side, acct, i32(level), qty)
+                        h = b.h
+                    } else {
+                        b.oqty[i] = qty
+                    }
+                }
+                if rem > 0 {
+                    b->rest_order(i, sym, side, level, rem)
+                } else {
+                    b->release_hold(i)
+                }
+            }
+        } else if kind < 65 {
+            let maxp: u64 = atomic_price(sym, LEVELS - 1)
+            let nt: u64 = u64(qty) *% maxp
+            let req: u64 = nt +% (nt / FEE_DIV)
+            var ok: bool = true
+            if side == 0 {
+                if b.cash[acct] < i64.wrap(req) {
+                    ok = false
+                }
+            } else {
+                let pidx: usize = acct * SYMBOLS + sym
+                if b.pos[pidx] < i64.wrap(qty) {
+                    ok = false
+                }
+            }
+            if !ok {
+                rejected += 1
+                h = mix_hash_p(h, 1, mult)
+                h = mix_hash_p(h, 5, mult)
+            } else {
+                if side == 0 {
+                    b.cash[acct] -= i64.wrap(req)
+                    b.cash_hold[acct] += i64.wrap(req)
+                    b.ohold[i] = req
+                } else {
+                    let pidx: usize = acct * SYMBOLS + sym
+                    b.pos[pidx] -= i64.wrap(qty)
+                    b.pos_hold[pidx] += i64.wrap(qty)
+                    b.ohold[i] = 0
+                }
+                b.ometa[i] = encode_meta(sym, side, level, acct)
+                b.oqty[i] = qty
+                h = mix_hash_p(h, 3, mult)
+                h = mix_hash_p(h, iu, mult)
+                h = mix_hash_p(h, u64(qty), mult)
+                h = mix_hash_p(h, u64(sym * 2 + side), mult)
+                var lim: i32 = -1
+                if side == 0 {
+                    lim = i32(LEVELS)
+                }
+                var rem: u32 = qty
+                if side == 0 {
+                    if b.best_ask[sym] < i32(LEVELS) {
+                        b.h = h
+                        rem = b->match_order(i, sym, side, acct, lim, qty)
+                        h = b.h
+                    } else {
+                        b.oqty[i] = qty
+                    }
+                } else {
+                    if b.best_bid[sym] >= 0 {
+                        b.h = h
+                        rem = b->match_order(i, sym, side, acct, lim, qty)
+                        h = b.h
+                    } else {
+                        b.oqty[i] = qty
+                    }
+                }
+                if rem > 0 {
+                    h = mix_hash_p(h, 9, mult)
+                    h = mix_hash_p(h, iu, mult)
+                    h = mix_hash_p(h, u64(rem), mult)
+                }
+                b->release_hold(i)
+            }
+        } else if kind < 80 {
+            var target: i32 = -1
+            if i > 0 {
+                let tacc: u64 = iu *% 1664525 +% 1013904223
+                target = i32((tacc >> 16) % iu)
+            }
+            if target < 0 || b.oactive[usize(target)] == 0 {
+                rejected += 1
+                h = mix_hash_p(h, 1, mult)
+                h = mix_hash_p(h, 2, mult)
+            } else {
+                let k: usize = usize(target)
+                let oldq: u32 = b.oqty[k]
+                let tmeta: u32 = b.ometa[k]
+                let tsym: usize = usize(tmeta & 7)
+                let tlevel: usize = usize((tmeta >> 4) & 255)
+                let olp: u64 = atomic_price(tsym, tlevel)
+                b->release_hold(k)
+                b->remove_book(k)
+                cancelled += 1
+                h = mix_hash_p(h, 6, mult)
+                h = mix_hash_p(h, u64(k), mult)
+                h = mix_hash_p(h, u64(oldq), mult)
+                h = mix_hash_p(h, olp, mult)
+            }
+        } else if kind < 90 {
+            var target: i32 = -1
+            if i > 0 {
+                let tacc: u64 = iu *% 1664525 +% 1013904223
+                target = i32((tacc >> 16) % iu)
+            }
+            if target < 0 || b.oactive[usize(target)] == 0 {
+                rejected += 1
+                h = mix_hash_p(h, 1, mult)
+                h = mix_hash_p(h, 3, mult)
+            } else {
+                let k: usize = usize(target)
+                let tmeta: u32 = b.ometa[k]
+                let tsym: usize = usize(tmeta & 7)
+                let tside: usize = usize((tmeta >> 3) & 1)
+                let tacct: usize = usize(tmeta >> 12)
+                let oldq: u32 = b.oqty[k]
+                let oldhold: u64 = b.ohold[k]
+                let newp: u64 = atomic_price(tsym, level)
+                let nt: u64 = u64(qty) *% newp
+                let req: u64 = nt +% (nt / FEE_DIV)
+                var ok: bool = true
+                if tside == 0 {
+                    if b.cash[tacct] + i64.wrap(oldhold) < i64.wrap(req) {
+                        ok = false
+                    }
+                } else {
+                    let pidx: usize = tacct * SYMBOLS + tsym
+                    if b.pos[pidx] + i64.wrap(oldq) < i64.wrap(qty) {
+                        ok = false
+                    }
+                }
+                if !ok {
+                    rejected += 1
+                    h = mix_hash_p(h, 1, mult)
+                    h = mix_hash_p(h, 4, mult)
+                } else {
+                    b->release_hold(k)
+                    b->remove_book(k)
+                    if tside == 0 {
+                        b.cash[tacct] -= i64.wrap(req)
+                        b.cash_hold[tacct] += i64.wrap(req)
+                        b.ohold[k] = req
+                    } else {
+                        let pidx: usize = tacct * SYMBOLS + tsym
+                        b.pos[pidx] -= i64.wrap(qty)
+                        b.pos_hold[pidx] += i64.wrap(qty)
+                        b.ohold[k] = 0
+                    }
+                    b.ometa[k] = encode_meta(tsym, tside, level, tacct)
+                    b.oqty[k] = qty
+                    replaced += 1
+                    h = mix_hash_p(h, 5, mult)
+                    h = mix_hash_p(h, u64(k), mult)
+                    h = mix_hash_p(h, newp, mult)
+                    h = mix_hash_p(h, u64(qty), mult)
+                    var rem: u32 = qty
+                    if tside == 0 {
+                        let askl: i32 = b.best_ask[tsym]
+                        if askl < i32(LEVELS) && askl <= i32(level) {
+                            b.h = h
+                            rem = b->match_order(k, tsym, tside, tacct, i32(level), qty)
+                            h = b.h
+                        } else {
+                            b.oqty[k] = qty
+                        }
+                    } else {
+                        let bidl: i32 = b.best_bid[tsym]
+                        if bidl >= 0 && bidl >= i32(level) {
+                            b.h = h
+                            rem = b->match_order(k, tsym, tside, tacct, i32(level), qty)
+                            h = b.h
+                        } else {
+                            b.oqty[k] = qty
+                        }
+                    }
+                    if rem > 0 {
+                        b->rest_order(k, tsym, tside, level, rem)
+                    } else {
+                        b->release_hold(k)
+                    }
+                }
+            }
+        } else if kind < 95 {
+            let price: u64 = atomic_price(sym, level)
+            let nt: u64 = u64(qty) *% price
+            let req: u64 = nt +% (nt / FEE_DIV)
+            var ok: bool = true
+            if side == 0 {
+                if b.cash[acct] < i64.wrap(req) {
+                    ok = false
+                }
+            } else {
+                let pidx: usize = acct * SYMBOLS + sym
+                if b.pos[pidx] < i64.wrap(qty) {
+                    ok = false
+                }
+            }
+            if !ok {
+                rejected += 1
+                h = mix_hash_p(h, 1, mult)
+                h = mix_hash_p(h, 5, mult)
+            } else {
+                if side == 0 {
+                    b.cash[acct] -= i64.wrap(req)
+                    b.cash_hold[acct] += i64.wrap(req)
+                    b.ohold[i] = req
+                } else {
+                    let pidx: usize = acct * SYMBOLS + sym
+                    b.pos[pidx] -= i64.wrap(qty)
+                    b.pos_hold[pidx] += i64.wrap(qty)
+                    b.ohold[i] = 0
+                }
+                b.ometa[i] = encode_meta(sym, side, level, acct)
+                b.oqty[i] = qty
+                h = mix_hash_p(h, 4, mult)
+                h = mix_hash_p(h, iu, mult)
+                h = mix_hash_p(h, price, mult)
+                h = mix_hash_p(h, u64(qty), mult)
+                h = mix_hash_p(h, u64(acct), mult)
+                h = mix_hash_p(h, u64(sym * 2 + side), mult)
+                var rem: u32 = qty
+                if side == 0 {
+                    let askl: i32 = b.best_ask[sym]
+                    if askl < i32(LEVELS) && askl <= i32(level) {
+                        b.h = h
+                        rem = b->match_order(i, sym, side, acct, i32(level), qty)
+                        h = b.h
+                    } else {
+                        b.oqty[i] = qty
+                    }
+                } else {
+                    let bidl: i32 = b.best_bid[sym]
+                    if bidl >= 0 && bidl >= i32(level) {
+                        b.h = h
+                        rem = b->match_order(i, sym, side, acct, i32(level), qty)
+                        h = b.h
+                    } else {
+                        b.oqty[i] = qty
+                    }
+                }
+                if rem > 0 {
+                    h = mix_hash_p(h, 9, mult)
+                    h = mix_hash_p(h, iu, mult)
+                    h = mix_hash_p(h, u64(rem), mult)
+                }
+                b->release_hold(i)
+            }
+        } else {
+            rejected += 1
+            h = mix_hash_p(h, 1, mult)
+            h = mix_hash_p(h, 1, mult)
+        }
+
+        md = mix_hash_p(md, u64(sym) + 1, mult)
+        let bb: i32 = b.best_bid[sym]
+        md = mix_hash_p(md, u64(bb + 1), mult)
+        md = mix_hash_p(md, u64(b.best_ask[sym]), mult)
+        i += 1
+    }
+
+    var ledger: u64 = HASH_H0
+    var a: usize = 0
+    for a < ACCOUNTS {
+        ledger = mix_hash_p(ledger, u64.wrap(b.cash[a]), mult)
+        ledger = mix_hash_p(ledger, u64.wrap(b.cash_hold[a]), mult)
+        let base: usize = a * SYMBOLS
+        var s: usize = 0
+        for s < SYMBOLS {
+            ledger = mix_hash_p(ledger, u64.wrap(b.pos[base + s]), mult)
+            ledger = mix_hash_p(ledger, u64.wrap(b.pos_hold[base + s]), mult)
+            s += 1
+        }
+        a += 1
+    }
+
+    var book: u64 = HASH_H0
+    var j: usize = 0
+    for j < n {
+        if b.oactive[j] != 0 {
+            book = mix_hash_p(book, u64(j), mult)
+            book = mix_hash_p(book, u64(b.ometa[j]), mult)
+            book = mix_hash_p(book, u64(b.oqty[j]), mult)
+            book = mix_hash_p(book, b.ohold[j], mult)
+        }
+        j += 1
+    }
+
+    let accepted: u64 = u64(n) - rejected - cancelled - replaced
+    try stdout::print(
+        "atomic ${n} accepted=${accepted} rejected=${rejected} fills=${b.fills} cancelled=${cancelled} replaced=${replaced} stp=${b.stp} volume=${b.volume} notional=${b.notional} fees=${b.fees} md=${md} ledger=${ledger} book=${book} checksum=${h}\n",
+        io,
+    )
+}
+
+fn main(args: []String, io: std::Io) u8!std::IoError {
+    if args.len() < 2 {
+        return 2
+    }
+    if args[1] != "atomic" {
+        return 2
+    }
+    var n: usize = 1_000_000
+    if args.len() >= 3 {
+        let parsed: ?usize = usize.parse(args[2])
+        if parsed == null {
+            return 2
+        }
+        n = parsed
+    }
+    try run_atomic(n, io)
+    return 0
+}

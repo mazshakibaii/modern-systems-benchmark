@@ -1,0 +1,236 @@
+namespace wbolt
+
+@derive(Copy)
+struct Stats {
+    files: u64
+    bytes: u64
+    hash: u64
+}
+
+struct Worktree {
+    branch: str
+    sha: str
+    path: str
+    gitdir: str
+}
+
+fn read_or_empty(path: str) -> str needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => "",
+        std.Malformed { .. } => "",
+    }
+}
+
+fn find_root(start: str) -> str needs { std.sys.Fs } {
+    let p: str = try { std.path.resolve(start)? } catch { std.sys.IoError { .. } => start }
+    loop {
+        if std.sys.Fs.exists(std.path.join(p, ".git")) ?? false {
+            return p
+        }
+        let parent = try { std.path.parent(p)? } catch { std.NotFound { .. } => { return "" } }
+        if parent == p {
+            return ""
+        }
+        p = parent
+    }
+    ""
+}
+
+fn resolve_head(gitdir: str) -> str needs { std.sys.Fs } {
+    let head = read_or_empty(std.path.join(gitdir, "HEAD")).trim()
+    let common: str = if std.sys.Fs.exists(std.path.join(gitdir, "commondir")) ?? false {
+        let rel = read_or_empty(std.path.join(gitdir, "commondir")).trim()
+        std.path.normalize(std.path.join(gitdir, rel))
+    } else {
+        gitdir
+    }
+    if head.starts_with("ref: ") {
+        let refname = head[5..].clone()
+        let sha = read_or_empty(std.path.join(common, refname)).trim().clone()
+        if sha.is_empty() {
+            let packed = read_or_empty(std.path.join(common, "packed-refs"))
+            for line in packed.lines() {
+                if !line.starts_with("#") && !line.starts_with("^") {
+                    let parts = line.split(" ")
+                    if parts.len() >= 2 && parts[1] == refname {
+                        return "$refname\n${parts[0]}"
+                    }
+                }
+            }
+        }
+        return "$refname\n$sha"
+    }
+    return "detached\n$head"
+}
+
+fn short_branch(refname: str) -> str {
+    if refname.starts_with("refs/heads/") {
+        return refname[11..].clone()
+    }
+    refname.clone()
+}
+
+@overflow(wrap)
+fn fnv1a(data: Vec<u8>) -> u64 {
+    let h: u64 = 14695981039346656037
+    for i in 0..data.len() {
+        h ^= data[i].to_u64()
+        h *= 1099511628211
+    }
+    h
+}
+
+fn walk(dir: str, do_hash: bool) -> Stats needs { std.sys.Fs } {
+    let total = Stats { files: 0, bytes: 0, hash: 0 }
+    let entries = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => { return total }
+    }
+    for e in entries {
+        if e.name == ".git" {
+            continue
+        }
+        let child = std.path.join(dir, e.name)
+        if e.kind is .Dir {
+            let sub = walk(child, do_hash)
+            total.files += sub.files
+            total.bytes += sub.bytes
+            total.hash ^= sub.hash
+        } else if e.kind is .File {
+            let st = try {
+                std.sys.Fs.lstat(child)?
+            } catch {
+                std.sys.IoError { .. } => { continue }
+            }
+            total.files += 1
+            total.bytes += st.len
+            if do_hash {
+                let data = try {
+                    std.sys.Fs.read(child)?
+                } catch {
+                    std.sys.IoError { .. } => { continue }
+                }
+                total.hash ^= fnv1a(data)
+            }
+        }
+    }
+    total
+}
+
+fn emit(bytes: [u8]) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(bytes)?
+}
+
+fn write_row(w: Worktree, st: Stats) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let b = std.bytes.Bytes.new()
+    b.push_str(w.branch)
+    b.push_byte(32)
+    if w.sha.len() >= 7 {
+        b.push_str(w.sha[0..7])
+    } else {
+        b.push_str(w.sha)
+    }
+    b.push_byte(32)
+    b.push_u64(st.files)
+    b.push_byte(32)
+    b.push_u64(st.bytes)
+    b.push_byte(32)
+    b.push_str(w.path)
+    b.push_byte(10)
+    emit(b.view_of())?
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let do_hash = args.contains("hash")
+    let root_arg: str = if args.len() >= 2 && args[1] != "list" && args[1] != "hash" {
+        args[1]
+    } else {
+        "."
+    }
+    let root = find_root(root_arg)
+    if root == "" {
+        std.sys.Stdio.eprintln("not a git repo")
+        return
+    }
+    let dotgit = std.path.join(root, ".git")
+    let dotgit_is_file = try { std.sys.Fs.lstat(dotgit)?.kind is .File } catch { std.sys.IoError { .. } => false }
+    let gitdir: str = if dotgit_is_file {
+        let gd = read_or_empty(dotgit).trim().clone()
+        if gd.starts_with("gitdir: ") { gd[9..].clone() } else { gd }
+    } else {
+        dotgit.clone()
+    }
+
+    // main worktree
+    let total_files: u64 = 0
+    let total_bytes: u64 = 0
+    let total_hash: u64 = 0
+    let count: u64 = 0
+    {
+        let h = resolve_head(gitdir)
+        let parts = h.split("\n")
+        let branch = short_branch(parts[0])
+        let sha = if parts.len() >= 2 { parts[1].clone() } else { "" }
+        let st = walk(root, do_hash)
+        total_files += st.files
+        total_bytes += st.bytes
+        total_hash ^= st.hash
+        count += 1
+        write_row(Worktree { branch, sha, path: root.clone(), gitdir: gitdir.clone() }, st)?
+    }
+
+    let wtmeta = std.path.join(gitdir, "worktrees")
+    let entries = try {
+        std.sys.Fs.list(wtmeta)?
+    } catch {
+        std.sys.IoError { .. } => { return }
+    }
+    for e in entries {
+        let gd = std.path.join(wtmeta, e.name)
+        let gdfile = read_or_empty(std.path.join(gd, "gitdir")).trim()
+        if !gdfile.ends_with("/.git") {
+            continue
+        }
+        let path = gdfile[0..(gdfile.len() - 5)].clone()
+        let h = resolve_head(gd)
+        let parts = h.split("\n")
+        let branch = short_branch(parts[0])
+        let sha = if parts.len() >= 2 { parts[1].clone() } else { "" }
+        let st = walk(path, do_hash)
+        total_files += st.files
+        total_bytes += st.bytes
+        total_hash ^= st.hash
+        count += 1
+        write_row(Worktree { branch, sha, path, gitdir: gd }, st)?
+    }
+
+    let b = std.bytes.Bytes.new()
+    b.push_str("worktrees=")
+    b.push_u64(count)
+    b.push_str(" files=")
+    b.push_u64(total_files)
+    b.push_str(" bytes=")
+    b.push_u64(total_bytes)
+    b.push_byte(10)
+    emit(b.view_of())?
+    if do_hash {
+        let hb = std.bytes.Bytes.new()
+        hb.push_str("hash=")
+        hb.push_u64(total_hash)
+        hb.push_byte(10)
+        emit(hb.view_of())?
+    }
+}
+
+test "fnv1a reference" {
+    assert fnv1a(std.bytes.of_str("hello")) == 11831194018420276491
+}
+
+test "short_branch strips refs/heads" {
+    assert short_branch("refs/heads/main") == "main"
+    assert short_branch("refs/tags/v1") == "refs/tags/v1"
+}

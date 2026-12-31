@@ -1,0 +1,13 @@
+{
+  "exchange 1000": "exchange 1000 accepted=553 rejected=425 fills=384 cancelled=15 replaced=7 stp=0 volume=82108 notional=10431538923 md=4970427958798010092 checksum=12471471117512456096",
+  "exchange 100000": "exchange 100000 accepted=55726 rejected=44026 fills=50009 cancelled=161 replaced=87 stp=168 volume=10377793 notional=1335107366714 md=17025555764536681785 checksum=18407223330612395261",
+  "parse 1000": "parse 1000 accepted=742 rejected=258 new=576 cancel=166 checksum=17012450020225348459",
+  "parse 100000": "parse 100000 accepted=74075 rejected=25925 new=57612 cancel=16463 checksum=6470402159009788291",
+  "settle2 1000": "settle2 1000 accepted=955 rejected=45 duplicates=43 insufficient=1 self=1 postings=1693 netted=399274881 checksum=11555226344916135997",
+  "settle2 100000": "settle2 100000 accepted=75950 rejected=24050 duplicates=4347 insufficient=19677 self=26 postings=8192 netted=2648749678 checksum=322945486169035409",
+  "match 1000000": "match 1000000 trades=753431 volume=19213554 notional=201580314069 checksum=11457632501054537540",
+  "exchange 1000000": "exchange 1000000 accepted=510323 rejected=488411 fills=458026 cancelled=758 replaced=508 stp=1348 volume=92604670 notional=11889977929787 md=15539463480944068926 checksum=16264784287025433297",
+  "parse 1000000": "parse 1000000 accepted=740747 rejected=259253 new=576136 cancel=164611 checksum=4556636227002515119",
+  "settle2 5000000": "settle2 5000000 accepted=3413491 rejected=1586509 duplicates=217391 insufficient=1367949 self=1169 postings=315371 netted=108268700510 checksum=18201660967595608923",
+  "settle2 23": "settle2 23 accepted=21 rejected=2 duplicates=1 insufficient=0 self=1 postings=43 netted=3893543 checksum=12691436563213811437"
+}

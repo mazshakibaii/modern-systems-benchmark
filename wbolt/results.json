@@ -1,0 +1,406 @@
+{
+  "compilers": {
+    "cpp-gcc": {
+      "compile_ms_median": 2180.23,
+      "compile_ms_min": 2068.84,
+      "runs_ms": [
+        2068.84,
+        2162.16,
+        2180.23,
+        2259.8,
+        2902.24
+      ]
+    },
+    "cpp-clang": {
+      "compile_ms_median": 1558.35,
+      "compile_ms_min": 1438.22,
+      "runs_ms": [
+        1438.22,
+        1532.75,
+        1558.35,
+        1688.5,
+        2100.94
+      ]
+    },
+    "cpp-ftlc": {
+      "compile_ms_median": 45.79,
+      "compile_ms_min": 42.06,
+      "runs_ms": [
+        42.06,
+        45.41,
+        45.79,
+        46.41,
+        76.01
+      ]
+    },
+    "rust": {
+      "compile_ms_median": 412.69,
+      "compile_ms_min": 394.37,
+      "runs_ms": [
+        394.37,
+        407.5,
+        412.69,
+        445.04,
+        465.53
+      ],
+      "stripped_binary_bytes": 387968,
+      "cargo": {
+        "cold_build_ms": 480.9,
+        "warm_noop_ms": 22.5,
+        "incremental_edit_ms": 427.9,
+        "check_ms": 102.4,
+        "binary_bytes": 504432,
+        "target_disk_bytes": 1608153
+      }
+    },
+    "blood": {
+      "cold_build_ms_median": 734.16,
+      "warm_noop_ms_median": 8.97,
+      "incremental_edit_ms_median": 44.98,
+      "check_after_edit_ms_median": 199.28,
+      "cold_runs_ms": [
+        826.5,
+        734.2,
+        645.5
+      ],
+      "store_disk_bytes": 155773964,
+      "dev_cold_build_ms": 659.6,
+      "dev_binary_bytes": 643384,
+      "test_warm_ms_median": 6.24
+    },
+    "kova": {
+      "cold_build_ms_median": 46.83,
+      "cold_build_ms_min": 45.03,
+      "cold_runs_ms": [
+        45.03,
+        46.83,
+        50.4,
+        49.01,
+        46.47
+      ],
+      "nocache_build_ms_median": 40.04,
+      "warm_noop_ms_median": 2.71,
+      "incremental_edit_ms_median": 42.75,
+      "check_release_ms_median": 7.29,
+      "test_cold_nocache_ms": 13.69,
+      "test_warm_ms_median": 10.9
+    },
+    "silk": {
+      "nocache_build_ms_median": 32.08,
+      "nocache_build_ms_min": 31.74,
+      "nocache_runs_ms": [
+        32.08,
+        31.74,
+        33.11
+      ],
+      "cold_project_ms_median": 2.69,
+      "cold_project_runs_ms": [
+        2.69,
+        2.62,
+        2.81
+      ],
+      "warm_noop_ms_median": 1.72,
+      "incremental_edit_ms_median": 2.27
+    }
+  },
+  "correctness": {
+    "list_output_identical": true,
+    "rows": 22,
+    "summary": "worktrees=21 files=2540 bytes=2289690",
+    "hash": {
+      "wbolt-gcc": "hash=7900609080052936360",
+      "wbolt-clang": "hash=7900609080052936360",
+      "wbolt-ftlc": "hash=7900609080052936360",
+      "wbolt-rust": "hash=7900609080052936360",
+      "wbolt-blood": "hash=7900609080052936360",
+      "wbolt-kova": "hash=7900609080052936360",
+      "wbolt-silk": "hash=7900609080052936360"
+    },
+    "hash_identical": true
+  },
+  "worktrunk": {
+    "minimal_lines": 22,
+    "full_lines": 22
+  },
+  "artifacts": {
+    "cpp-gcc": {
+      "bytes": 103120,
+      "file": "ELF 64-bit LSB pie executable, x86-64, version 1 (GNU/Linux), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=79990d779f4d030ad77bf9817cfd370ea2aa2868, for GNU/Linux 3.2.0, not stripped"
+    },
+    "cpp-clang": {
+      "bytes": 73192,
+      "file": "ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.2.0, not stripped"
+    },
+    "cpp-ftlc": {
+      "bytes": 90304,
+      "file": "ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, no section header"
+    },
+    "rust": {
+      "bytes": 4413288,
+      "file": "ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.2.0, BuildID[sha1]=12a9f69021818d2a7b806260e54e961242d3372b, with debug_info, not stripped"
+    },
+    "rust-stripped": {
+      "bytes": 387968,
+      "file": "ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.2.0, BuildID[sha1]=0ff54def967cda08405eb748330309229fc59060, stripped"
+    },
+    "blood": {
+      "bytes": 276752,
+      "file": "ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.2.0, stripped"
+    },
+    "kova": {
+      "bytes": 277008,
+      "file": "ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, no section header"
+    },
+    "silk": {
+      "bytes": 99432,
+      "file": "ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), static-pie linked, not stripped"
+    },
+    "worktrunk": {
+      "bytes": 30931944,
+      "file": "ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), static-pie linked, BuildID[sha1]=9a247f9976fe90b8ccd7e431828b3eace5764b3d, not stripped"
+    }
+  },
+  "runtime_ms": {
+    "list": {
+      "cpp-gcc": {
+        "median_ms": 8.254,
+        "min_ms": 7.196,
+        "p95_ms": 10.391,
+        "runs": 60
+      },
+      "cpp-clang": {
+        "median_ms": 8.557,
+        "min_ms": 7.232,
+        "p95_ms": 10.398,
+        "runs": 60
+      },
+      "cpp-ftlc": {
+        "median_ms": 5.714,
+        "min_ms": 4.482,
+        "p95_ms": 6.783,
+        "runs": 60
+      },
+      "rust": {
+        "median_ms": 6.071,
+        "min_ms": 3.715,
+        "p95_ms": 6.984,
+        "runs": 60
+      },
+      "blood": {
+        "median_ms": 5.594,
+        "min_ms": 3.512,
+        "p95_ms": 7.898,
+        "runs": 60
+      },
+      "kova": {
+        "median_ms": 5.246,
+        "min_ms": 4.021,
+        "p95_ms": 6.66,
+        "runs": 60
+      },
+      "silk": {
+        "median_ms": 5.836,
+        "min_ms": 4.817,
+        "p95_ms": 7.717,
+        "runs": 60
+      },
+      "worktrunk-minimal": {
+        "median_ms": 18.278,
+        "min_ms": 14.792,
+        "p95_ms": 23.035,
+        "runs": 60
+      },
+      "worktrunk-full": {
+        "median_ms": 69.941,
+        "min_ms": 58.306,
+        "p95_ms": 78.808,
+        "runs": 60
+      },
+      "git-worktree-list": {
+        "median_ms": 2.785,
+        "min_ms": 2.075,
+        "p95_ms": 4.075,
+        "runs": 60
+      }
+    },
+    "hash": {
+      "cpp-gcc": {
+        "median_ms": 24.843,
+        "min_ms": 21.775,
+        "p95_ms": 29.238,
+        "runs": 40
+      },
+      "cpp-clang": {
+        "median_ms": 25.404,
+        "min_ms": 22.905,
+        "p95_ms": 31.832,
+        "runs": 40
+      },
+      "cpp-ftlc": {
+        "median_ms": 16.842,
+        "min_ms": 14.835,
+        "p95_ms": 20.754,
+        "runs": 40
+      },
+      "rust": {
+        "median_ms": 17.211,
+        "min_ms": 15.194,
+        "p95_ms": 21.16,
+        "runs": 40
+      },
+      "blood": {
+        "median_ms": 16.436,
+        "min_ms": 14.539,
+        "p95_ms": 20.283,
+        "runs": 40
+      },
+      "kova": {
+        "median_ms": 17.47,
+        "min_ms": 15.221,
+        "p95_ms": 20.765,
+        "runs": 40
+      },
+      "silk": {
+        "median_ms": 14.158,
+        "min_ms": 12.304,
+        "p95_ms": 18.232,
+        "runs": 40
+      }
+    }
+  },
+  "peak_rss_kb": {
+    "list": {
+      "cpp-gcc": 3968,
+      "cpp-clang": 3936,
+      "cpp-ftlc": 700,
+      "rust": 2112,
+      "blood": 1688,
+      "kova": 876,
+      "silk": 872,
+      "worktrunk-minimal": 15412,
+      "worktrunk-full": 17080,
+      "git-worktree-list": 4760
+    },
+    "hash": {
+      "cpp-gcc": 3972,
+      "cpp-clang": 3832,
+      "cpp-ftlc": 800,
+      "rust": 2112,
+      "blood": 1664,
+      "kova": 740,
+      "silk": 700
+    }
+  },
+  "tiny_repo_ms": {
+    "cpp-gcc": {
+      "median_ms": 1.351,
+      "min_ms": 0.996,
+      "p95_ms": 2.237,
+      "runs": 80
+    },
+    "cpp-ftlc": {
+      "median_ms": 0.161,
+      "min_ms": 0.127,
+      "p95_ms": 0.342,
+      "runs": 80
+    },
+    "rust": {
+      "median_ms": 0.741,
+      "min_ms": 0.509,
+      "p95_ms": 0.863,
+      "runs": 80
+    },
+    "blood": {
+      "median_ms": 0.594,
+      "min_ms": 0.401,
+      "p95_ms": 0.847,
+      "runs": 80
+    },
+    "kova": {
+      "median_ms": 0.264,
+      "min_ms": 0.172,
+      "p95_ms": 0.459,
+      "runs": 80
+    },
+    "silk": {
+      "median_ms": 0.19,
+      "min_ms": 0.129,
+      "p95_ms": 0.315,
+      "runs": 80
+    },
+    "worktrunk-minimal": {
+      "median_ms": 16.189,
+      "min_ms": 11.974,
+      "p95_ms": 19.985,
+      "runs": 80
+    }
+  },
+  "loc": {
+    "cpp_wbolt": {
+      "raw": 178,
+      "nonblank": 164,
+      "code_like": 160
+    },
+    "rust_wbolt": {
+      "raw": 198,
+      "nonblank": 186,
+      "code_like": 184
+    },
+    "blood_wbolt": {
+      "raw": 236,
+      "nonblank": 220,
+      "code_like": 219
+    },
+    "kova_wbolt": {
+      "raw": 233,
+      "nonblank": 219,
+      "code_like": 217
+    },
+    "silk_wbolt": {
+      "raw": 321,
+      "nonblank": 303,
+      "code_like": 300
+    },
+    "worktrunk_src_rs": {
+      "raw": 171793,
+      "nonblank": 156628,
+      "code_like": 115208,
+      "files": 218
+    },
+    "worktrunk_locked_packages": 487
+  },
+  "worktrunk_build": {
+    "cargo_build_release_ms": 147000.0,
+    "cargo_incremental_release_build_ms": 28929.0,
+    "cargo_incremental_check_ms": 34900.0,
+    "target_disk_bytes": 1852350319,
+    "built_binary_bytes": 31341160,
+    "toolchain_disk_bytes": 654311424,
+    "first_build_note": "included rustup 1.100 toolchain + crates.io downloads"
+  },
+  "meta": {
+    "cpu": "AMD EPYC 9645 (8 vCPU)",
+    "kernel": "5.15.0-217-generic",
+    "os": "Ubuntu 22.04.5 LTS",
+    "versions": {
+      "g++": "11.4.0",
+      "clang++": "22.1.8",
+      "ftlc": "0.5.8",
+      "rustc_default": "1.97.1",
+      "cargo_default": "1.97.1",
+      "blood": "0.0.20",
+      "kova": "0.3.3",
+      "silk": "0.1.0-dev.13357",
+      "worktrunk": "0.86.0",
+      "rustc_worktrunk_toolchain": "1.100.0",
+      "git": "2.98.0"
+    },
+    "static_binary_bytes": {
+      "cpp-gcc": 2638376,
+      "cpp-clang": 2655184
+    },
+    "blood_store_disk_bytes": 93404634,
+    "kova_toolchain_disk_bytes": 156237824,
+    "silk_toolchain_disk_bytes": 92576129
+  }
+}

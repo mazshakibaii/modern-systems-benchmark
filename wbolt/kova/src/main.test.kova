@@ -1,0 +1,11 @@
+import std::testing
+
+test "fnv1a reference" {
+    let data: []u8 = "hello".bytes()
+    testing::expect(fnv1a(data) == 11831194018420276491)
+}
+
+test "short_branch strips refs/heads" {
+    testing::expect(short_branch("refs/heads/main") == "main")
+    testing::expect(short_branch("refs/tags/v1") == "refs/tags/v1")
+}

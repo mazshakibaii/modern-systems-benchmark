@@ -1,0 +1,321 @@
+// wbolt — minimal worktree lister benchmark (Silk).
+// Same benchmark spec as bench/cpp/wbolt.cpp, bench/rust/src/main.rs,
+// bench/blood/main.blood, bench/kova/src/main.kova.
+import std.collections { Vec, ByteBuf }
+import std.collections.slice as slice
+import std.env
+import std.fs
+import std.io
+import std.mem.allocator { AllocRef }
+import std.mem.ops { Ordering }
+import std.mem.system { SystemAllocator }
+import std.path as path
+import std.text as text
+
+struct Stats {
+  files: u64,
+  bytes: u64,
+  hash: u64,
+}
+
+struct Head {
+  branch: ByteBuf,
+  sha: ByteBuf,
+}
+
+struct Worktree {
+  branch: ByteBuf,
+  sha: ByteBuf,
+  path: ByteBuf,
+}
+
+fn dup(a: AllocRef, s: str) -> ByteBuf {
+  return match ByteBuf.fromStr(a, s) {
+    .Ok(b) => b,
+    .Err(_) => ByteBuf.new(a),
+  }
+}
+
+fn add_str(b: &mut ByteBuf, s: str) {
+  match b.pushStr(s) {
+    .Ok(_) => {},
+    .Err(_) => {},
+  }
+}
+
+fn add_byte(b: &mut ByteBuf, c: u8) {
+  match b.push(c) {
+    .Ok(_) => {},
+    .Err(_) => {},
+  }
+}
+
+fn add_u64(b: &mut ByteBuf, v: u64) {
+  match b.pushU64(v) {
+    .Ok(_) => {},
+    .Err(_) => {},
+  }
+}
+
+fn join_path(a: AllocRef, base: str, rel: str) -> ByteBuf {
+  return match fs.joinPath(a, base, rel) {
+    .Ok(b) => b,
+    .Err(_) => dup(a, base),
+  }
+}
+
+fn read_file_buf(a: AllocRef, p: str) -> ByteBuf {
+  return match fs.readFile(a, p) {
+    .Ok(b) => b,
+    .Err(_) => ByteBuf.new(a),
+  }
+}
+
+fn find_root(a: AllocRef, start: str) -> ByteBuf {
+  var root = dup(a, start)
+  while (true) {
+    var git_path = join_path(a, root.asStr(), ".git")
+    if (fs.exists(a, git_path.asStr())) {
+      return root
+    }
+    var parent_view = path.parent(root.asStr())
+    if (parent_view.len == 0 || text.eq(parent_view, root.asStr())) {
+      return ByteBuf.new(a)
+    }
+    var parent_buf = dup(a, parent_view)
+    root = parent_buf
+  }
+  return ByteBuf.new(a)
+}
+
+fn resolve_head(a: AllocRef, gitdir: str) -> Head {
+  var head_path = join_path(a, gitdir, "HEAD")
+  var head_raw = read_file_buf(a, head_path.asStr())
+  var head = text.trimAscii(head_raw.asStr())
+  var common_buf = dup(a, gitdir)
+  var common_path = join_path(a, gitdir, "commondir")
+  var rel_raw = read_file_buf(a, common_path.asStr())
+  var rel = text.trimAscii(rel_raw.asStr())
+  if (rel.len > 0) {
+    var joined = join_path(a, gitdir, rel)
+    common_buf = match path.normalize(a, joined.asStr()) {
+      .Ok(b) => b,
+      .Err(_) => joined,
+    }
+  }
+  if (text.startsWith(head, "ref: ")) {
+    var refname_buf = dup(a, head[5..head.len])
+    var ref_path = join_path(a, common_buf.asStr(), refname_buf.asStr())
+    var ref_raw = read_file_buf(a, ref_path.asStr())
+    var sha_buf = dup(a, text.trimAscii(ref_raw.asStr()))
+    if (sha_buf.len() == 0) {
+      var packed_path = join_path(a, common_buf.asStr(), "packed-refs")
+      var packed_raw = read_file_buf(a, packed_path.asStr())
+      var packed = packed_raw.asStr()
+      var pos: usize = 0
+      while (pos < packed.len) {
+        var end = pos
+        while (end < packed.len && packed[end] != '\n') {
+          end = end + 1
+        }
+        var line = packed[pos..end]
+        if (line.len > 0 && line[0] != '#' && line[0] != '^') {
+          if let .Some(sp) = text.findByte(line, ' ', 0) {
+            if (text.eq(line[(sp + 1)..line.len], refname_buf.asStr())) {
+              sha_buf = dup(a, line[0..sp])
+              break
+            }
+          }
+        }
+        pos = end + 1
+      }
+    }
+    var branch_buf = dup(a, refname_buf.asStr())
+    if (text.startsWith(refname_buf.asStr(), "refs/heads/")) {
+      branch_buf = dup(a, refname_buf.asStr()[11..refname_buf.len()])
+    }
+    return Head{ .branch = branch_buf, .sha = sha_buf }
+  }
+  return Head{ .branch = dup(a, "detached"), .sha = dup(a, head) }
+}
+
+fn fnv1a(data: &[u8]) -> u64 {
+  var h: u64 = 14695981039346656037u64
+  var i: usize = 0
+  while (i < data.len) {
+    h = h ^ @cast<u64>(data[i])
+    h = h * 1099511628211u64
+    i = i + 1
+  }
+  return h
+}
+
+fn walk(a: AllocRef, dir: str, do_hash: bool, stats: &mut Stats) {
+  var listing = match fs.listDir(a, dir) {
+    .Ok(v) => v,
+    .Err(_) => { return },
+  }
+  var names = listing.asSlice()
+  var i: usize = 0
+  while (i < names.len) {
+    var name = names[i].asStr()
+    if (!text.eq(name, ".git")) {
+      var child = join_path(a, dir, name)
+      var meta_res = fs.lstat(a, child.asStr())
+      match meta_res {
+        .Ok(meta) => {
+          if (meta.isDir) {
+            walk(a, child.asStr(), do_hash, stats)
+          } else if (meta.isFile) {
+            stats.files = stats.files + 1
+            stats.bytes = stats.bytes + meta.size
+            if (do_hash) {
+              var data_res = fs.readFile(a, child.asStr())
+              match data_res {
+                .Ok(data) => {
+                  stats.hash = stats.hash ^ fnv1a(data.asBytes())
+                },
+                .Err(_) => {},
+              }
+            }
+          }
+        },
+        .Err(_) => {},
+      }
+    }
+    i = i + 1
+  }
+}
+
+fn compare_wt(x: &Worktree, y: &Worktree) -> Ordering {
+  return slice.compareBytes(&x.path, &y.path)
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+  var sys = SystemAllocator.new()
+  var a = sys.allocRef()
+  var args = match unsafe { env.argsFromMain(a, argc, argv) } {
+    .Ok(v) => v,
+    .Err(_) => { return 1 },
+  }
+  var do_hash = false
+  var root_arg_buf = dup(a, ".")
+  var arg_slice = args.asSlice()
+  var i: usize = 1
+  while (i < arg_slice.len) {
+    var arg = arg_slice[i]
+    if (text.eq(arg, "hash")) {
+      do_hash = true
+    } else if (!text.eq(arg, "list")) {
+      root_arg_buf = dup(a, arg)
+    }
+    i = i + 1
+  }
+  var cwd_buf = match fs.cwd(a) {
+    .Ok(b) => b,
+    .Err(_) => { return 1 },
+  }
+  var root_start = join_path(a, cwd_buf.asStr(), root_arg_buf.asStr())
+  var root_norm = match path.normalize(a, root_start.asStr()) {
+    .Ok(b) => b,
+    .Err(_) => root_start,
+  }
+  var root = find_root(a, root_norm.asStr())
+  if (root.len() == 0) {
+    io.eprintln("not a git repo")
+    return 1
+  }
+  var dotgit = join_path(a, root.asStr(), ".git")
+  var gitdir = dup(a, dotgit.asStr())
+  var dotgit_is_file = false
+  match fs.lstat(a, dotgit.asStr()) {
+    .Ok(meta) => { dotgit_is_file = meta.isFile },
+    .Err(_) => {},
+  }
+  if (dotgit_is_file) {
+    var raw = read_file_buf(a, dotgit.asStr())
+    var trimmed = text.trimAscii(raw.asStr())
+    if (text.startsWith(trimmed, "gitdir: ")) {
+      gitdir = dup(a, trimmed[9..trimmed.len])
+    } else {
+      gitdir = dup(a, trimmed)
+    }
+  }
+
+  var wts = Vec<Worktree>.new(a)
+  var main_head = resolve_head(a, gitdir.asStr())
+  match wts.push(Worktree{ .branch = main_head.branch, .sha = main_head.sha, .path = dup(a, root.asStr()) }) {
+    .Ok(_) => {},
+    .Err(_) => { return 1 },
+  }
+
+  var wtmeta = join_path(a, gitdir.asStr(), "worktrees")
+  var entries_res = fs.listDir(a, wtmeta.asStr())
+  match entries_res {
+    .Ok(entries) => {
+      var es = entries.asSlice()
+      var j: usize = 0
+      while (j < es.len) {
+        var gd = join_path(a, wtmeta.asStr(), es[j].asStr())
+        var gdfile_path = join_path(a, gd.asStr(), "gitdir")
+        var gdfile_raw = read_file_buf(a, gdfile_path.asStr())
+        var gdfile = text.trimAscii(gdfile_raw.asStr())
+        if (text.endsWith(gdfile, "/.git")) {
+          var wt_path = dup(a, gdfile[0..gdfile.len - 5])
+          var h = resolve_head(a, gd.asStr())
+          match wts.push(Worktree{ .branch = h.branch, .sha = h.sha, .path = wt_path }) {
+            .Ok(_) => {},
+            .Err(_) => { return 1 },
+          }
+        }
+        j = j + 1
+      }
+    },
+    .Err(_) => {},
+  }
+  slice.sortBy<Worktree>(wts.asMutSlice(), compare_wt)
+
+  var out = ByteBuf.new(a)
+  var total_files: u64 = 0
+  var total_bytes: u64 = 0
+  var total_hash: u64 = 0
+  var sl = wts.asSlice()
+  var k: usize = 0
+  while (k < sl.len) {
+    var wt: &Worktree = &sl[k]
+    var stats: Stats = { .files = 0, .bytes = 0, .hash = 0 }
+    walk(a, wt.path.asStr(), do_hash, &mut stats)
+    total_files = total_files + stats.files
+    total_bytes = total_bytes + stats.bytes
+    total_hash = total_hash ^ stats.hash
+    var short_sha = wt.sha.asStr()
+    if (short_sha.len > 7) {
+      short_sha = short_sha[0..7]
+    }
+    add_str(&mut out, wt.branch.asStr())
+    add_byte(&mut out, ' ')
+    add_str(&mut out, short_sha)
+    add_byte(&mut out, ' ')
+    add_u64(&mut out, stats.files)
+    add_byte(&mut out, ' ')
+    add_u64(&mut out, stats.bytes)
+    add_byte(&mut out, ' ')
+    add_str(&mut out, wt.path.asStr())
+    add_byte(&mut out, '\n')
+    k = k + 1
+  }
+  add_str(&mut out, "worktrees=")
+  add_u64(&mut out, @cast<u64>(sl.len))
+  add_str(&mut out, " files=")
+  add_u64(&mut out, total_files)
+  add_str(&mut out, " bytes=")
+  add_u64(&mut out, total_bytes)
+  add_byte(&mut out, '\n')
+  if (do_hash) {
+    add_str(&mut out, "hash=")
+    add_u64(&mut out, total_hash)
+    add_byte(&mut out, '\n')
+  }
+  io.print(out.asStr())
+  return 0
+}

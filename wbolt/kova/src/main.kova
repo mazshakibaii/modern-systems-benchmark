@@ -1,0 +1,233 @@
+// wbolt list — minimal worktree lister benchmark (Kova). Same benchmark spec as
+// bench/cpp/wbolt.cpp, bench/rust/src/main.rs, bench/blood/main.blood.
+import std
+import std::fs
+import std::path
+import std::stderr
+import std::stdout
+
+struct Stats {
+    files: u64,
+    bytes: u64,
+    hash: u64,
+}
+
+struct Head {
+    branch: String,
+    sha: String,
+}
+
+struct Worktree {
+    branch: String,
+    sha: String,
+    path: String,
+}
+
+fn read_or_empty(p: String, io: std::Io) String {
+    let opened: fs::FileReader!std::IoError = fs::FileReader.open(p, io)
+    if opened.error != null {
+        return ""
+    }
+    var file: fs::FileReader = own opened
+    let text: String!std::IoError = file->read_all(64 * 1024 * 1024, io)
+    if text.error != null {
+        return ""
+    }
+    return text
+}
+
+fn absolute_clean(start: String, io: std::Io) String {
+    let resolved: ?String!std::IoError = fs::realpath(start, io)
+    if resolved.error != null {
+        return path::clean(start)
+    }
+    if resolved == null {
+        return path::clean(start)
+    }
+    return path::clean(resolved)
+}
+
+fn find_root(start: String, io: std::Io) String {
+    var p: String = absolute_clean(start, io)
+    for {
+        let st: ?fs::Stat!std::IoError = fs::lstat("${p}/.git", io)
+        if st.error == null && st != null {
+            return p
+        }
+        let parent: String = path::dirname(p)
+        if parent == p {
+            return ""
+        }
+        p = parent.clone()
+    }
+}
+
+fn resolve_head(gitdir: String, io: std::Io) Head {
+    let raw: String = read_or_empty("${gitdir}/HEAD", io)
+    let head: String = raw.trim().clone()
+    var common: String = gitdir.clone()
+    let rel: String = read_or_empty("${gitdir}/commondir", io)
+    if rel.len() > 0 {
+        common = path::clean("${gitdir}/${rel.trim()}")
+    }
+    if head.starts_with("ref: ") {
+        let refname: String = head.trim_prefix("ref: ").clone()
+        let raw_sha: String = read_or_empty("${common}/${refname}", io)
+        var sha: String = raw_sha.trim().clone()
+        if sha.len() == 0 {
+            let packed_refs: String = read_or_empty("${common}/packed-refs", io)
+            for packed_line in packed_refs.lines() {
+                if packed_line.starts_with("#") || packed_line.starts_with("^") {
+                    continue
+                }
+                let sp: ?usize = packed_line.index_of(" ")
+                if sp != null {
+                    let hash_part: String = packed_line[0..<sp].clone()
+                    let name_part: String = packed_line[(sp + 1)..].trim().clone()
+                    if name_part == refname {
+                        sha = own hash_part
+                        break
+                    }
+                }
+            }
+        }
+        return Head{ branch: own refname, sha: own sha }
+    }
+    return Head{ branch: "detached", sha: own head }
+}
+
+fn short_branch(refname: String) String {
+    if refname.starts_with("refs/heads/") {
+        return refname.trim_prefix("refs/heads/").clone()
+    }
+    return refname.clone()
+}
+
+fn fnv1a(data: []u8) u64 {
+    var h: u64 = 14695981039346656037
+    for i in 0..<data.len() {
+        h ^= u64(data[i])
+        h = h *% 1099511628211
+    }
+    return h
+}
+
+fn walk(dir: String, do_hash: bool, io: std::Io) Stats {
+    var total = Stats{ files: 0, bytes: 0, hash: 0 }
+    let listing: ?List<fs::DirEntry>!std::IoError = fs::readdir(dir, io)
+    if listing.error != null {
+        return total
+    }
+    if listing == null {
+        return total
+    }
+    for e in listing {
+        if e.name == ".git" {
+            continue
+        }
+        let child = "${dir}/${e.name}"
+        if e.kind == fs::Kind.Dir {
+            let sub: Stats = walk(child, do_hash, io)
+            total.files += sub.files
+            total.bytes += sub.bytes
+            total.hash ^= sub.hash
+        } else if e.kind == fs::Kind.File {
+            let st: ?fs::Stat!std::IoError = fs::lstat(child, io)
+            if st.error != null || st == null {
+                continue
+            }
+            total.files += 1
+            total.bytes += st.size
+            if do_hash {
+                let data: String = read_or_empty(child, io)
+                total.hash ^= fnv1a(data.bytes())
+            }
+        }
+    }
+    return total
+}
+
+fn main(args: []String, io: std::Io) u8!std::IoError {
+    var do_hash = false
+    var root_arg: String = "."
+    var i: usize = 1
+    for i < args.len() {
+        if args[i] == "hash" {
+            do_hash = true
+        } else if args[i] != "list" {
+            root_arg = args[i].clone()
+        }
+        i += 1
+    }
+    let root: String = find_root(root_arg, io)
+    if root == "" {
+        stderr::print("not a git repo\n", io)
+        return 1
+    }
+    let dotgit = "${root}/.git"
+    var gitdir: String = dotgit.clone()
+    let dotgit_stat: ?fs::Stat!std::IoError = fs::lstat(dotgit, io)
+    if dotgit_stat.error == null && dotgit_stat != null && dotgit_stat.kind == fs::Kind.File {
+        let raw: String = read_or_empty(dotgit, io)
+        let trimmed: String = raw.trim().clone()
+        if trimmed.starts_with("gitdir: ") {
+            gitdir = trimmed.trim_prefix("gitdir: ").clone()
+        } else {
+            gitdir = own trimmed
+        }
+    }
+
+    var wts = List<Worktree>.new()
+    let main_head: Head = resolve_head(gitdir, io)
+    wts->push(
+        Worktree{
+            branch: short_branch(main_head.branch),
+            sha: own main_head.sha,
+            path: root.clone(),
+        },
+    )
+
+    let wtmeta = "${gitdir}/worktrees"
+    let entries: ?List<fs::DirEntry>!std::IoError = fs::readdir(wtmeta, io)
+    if entries.error == null && entries != null {
+        for e in entries {
+            let gd = "${wtmeta}/${e.name}"
+            let raw: String = read_or_empty("${gd}/gitdir", io)
+            let trimmed: String = raw.trim().clone()
+            if trimmed.ends_with("/.git") {
+                let wt_path: String = trimmed.trim_suffix("/.git").clone()
+                let h: Head = resolve_head(gd, io)
+                wts->push(
+                    Worktree{ branch: short_branch(h.branch), sha: own h.sha, path: own wt_path },
+                )
+            }
+        }
+    }
+    wts->sort_by(fn(a: Worktree, b: Worktree) bool {
+        return a.path < b.path
+    })
+
+    var out: String = ""
+    var total_files: u64 = 0
+    var total_bytes: u64 = 0
+    var total_hash: u64 = 0
+    for w in wts {
+        let st: Stats = walk(w.path, do_hash, io)
+        total_files += st.files
+        total_bytes += st.bytes
+        total_hash ^= st.hash
+        let short_sha: String
+        if w.sha.len() >= 7 {
+            short_sha = w.sha[0..<7].clone()
+        } else {
+            short_sha = w.sha.clone()
+        }
+        out->append("${w.branch} ${short_sha} ${st.files} ${st.bytes} ${w.path}\n")
+    }
+    out->append("worktrees=${wts.len()} files=${total_files} bytes=${total_bytes}\n")
+    if do_hash {
+        out->append("hash=${total_hash}\n")
+    }
+    try stdout::print(out, io)
+    return 0
+}

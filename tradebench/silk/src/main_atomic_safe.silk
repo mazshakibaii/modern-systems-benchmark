@@ -1,0 +1,833 @@
+// tradebench canonical atomic trading + settlement venue (safe Silk implementation).
+import std.collections { ByteBuf, Vec }
+import std.fs
+import std.io
+import std.mem.allocator { AllocRef }
+import std.mem.system { SystemAllocator }
+
+const SYMBOLS: usize = 8usize
+const LEVELS: usize = 256usize
+const USERS: usize = 255usize
+const ACCOUNTS: usize = 256usize
+const FEE: usize = 255usize
+const TOTAL_LEVELS: usize = 2048usize
+const P: u64 = 1099511628211u64
+const H0: u64 = 14695981039346656037u64
+const INITIAL_CASH: i64 = 1000000000i64
+const INITIAL_POS: i64 = 1000000i64
+
+inline fn price_of(sym: i32, level: i32) -> i64 {
+  return 100000i64 + @cast<i64>(sym) * 10000i64 + @cast<i64>(level)
+}
+
+inline fn encode_meta(sym: i32, side: i32, level: i32, acct: i32) -> u32 {
+  return @cast<u32>(sym) | (@cast<u32>(side) << 3u32) | (@cast<u32>(level) << 4u32) | (@cast<u32>(acct) << 12u32)
+}
+
+struct AtomicVenue<'a> {
+  ometa: &'a mut [u32],
+  oqty: &'a mut [u32],
+  ohold: &'a mut [u64],
+  oprev: &'a mut [i32],
+  onext: &'a mut [i32],
+  oactive: &'a mut [u8],
+  bid_head: [2048]i32,
+  bid_tail: [2048]i32,
+  ask_head: [2048]i32,
+  ask_tail: [2048]i32,
+  bid_bits: [32]u64,
+  ask_bits: [32]u64,
+  best_bid: [8]i32,
+  best_ask: [8]i32,
+  cash: [256]i64,
+  cash_hold: [256]i64,
+  pos: [2048]i64,
+  pos_hold: [2048]i64,
+  accepted: u64,
+  rejected: u64,
+  fills: u64,
+  cancelled: u64,
+  replaced: u64,
+  stp: u64,
+  volume: u64,
+  notional: u64,
+  fees: u64,
+  h: u64,
+  md: u64,
+}
+
+impl<'a> AtomicVenue<'a> {
+  inline fn reject(self: &mut Self, reason: u64) {
+    self.rejected = self.rejected + 1u64
+    self.h = (self.h ^ 1u64) * P
+    self.h = (self.h ^ reason) * P
+  }
+
+  [[gnu::always_inline]]
+  inline fn remove_book(self: &mut Self, j: i32) {
+    var ju: usize = @cast<usize>(j)
+    var meta: u32 = self.ometa[ju]
+    var sym: usize = @cast<usize>(meta & 7u32)
+    var side: usize = @cast<usize>((meta >> 3u32) & 1u32)
+    var level: usize = @cast<usize>((meta >> 4u32) & 255u32)
+    var idx: usize = sym * 256usize + level
+    var p: i32 = self.oprev[ju]
+    var q: i32 = self.onext[ju]
+    if (side == 0usize) {
+      if (p == -1i32) {
+        self.bid_head[idx] = q
+      } else {
+        self.onext[@cast<usize>(p)] = q
+      }
+      if (q == -1i32) {
+        self.bid_tail[idx] = p
+      } else {
+        self.oprev[@cast<usize>(q)] = p
+      }
+      if (self.bid_head[idx] == -1i32) {
+        var g: usize = sym * 256usize + level
+        self.bid_bits[g >> 6] = self.bid_bits[g >> 6] & ~(1u64 << @cast<u32>(g & 63usize))
+        if (self.best_bid[sym] == @cast<i32>(level)) {
+          var nbb: i32 = -1i32
+          if (level > 0usize) {
+            var pos: usize = level - 1usize
+            var base_w: usize = sym * 4usize
+            var wi: usize = base_w + (pos >> 6usize)
+            var mask: u64 = (~0u64) >> @cast<u32>(63usize - (pos & 63usize))
+            var word: u64 = self.bid_bits[wi] & mask
+            if (word == 0u64) {
+              while (wi > base_w) {
+                wi = wi - 1usize
+                if (self.bid_bits[wi] != 0u64) {
+                  word = self.bid_bits[wi]
+                  break
+                }
+              }
+            }
+            if (word != 0u64) {
+              nbb = @cast<i32>((wi - base_w) * 64usize + 63usize - @cast<usize>(@clz(word)))
+            }
+          }
+          self.best_bid[sym] = nbb
+        }
+      }
+    } else {
+      if (p == -1i32) {
+        self.ask_head[idx] = q
+      } else {
+        self.onext[@cast<usize>(p)] = q
+      }
+      if (q == -1i32) {
+        self.ask_tail[idx] = p
+      } else {
+        self.oprev[@cast<usize>(q)] = p
+      }
+      if (self.ask_head[idx] == -1i32) {
+        var g: usize = sym * 256usize + level
+        self.ask_bits[g >> 6] = self.ask_bits[g >> 6] & ~(1u64 << @cast<u32>(g & 63usize))
+        if (self.best_ask[sym] == @cast<i32>(level)) {
+          var nba: i32 = 256i32
+          if (level + 1usize < 256usize) {
+            var pos: usize = level + 1usize
+            var base_w: usize = sym * 4usize
+            var wi: usize = base_w + (pos >> 6usize)
+            var word: u64 = self.ask_bits[wi] & ((~0u64) << @cast<u32>(pos & 63usize))
+            if (word == 0u64) {
+              var endw: usize = base_w + 4usize
+              wi = wi + 1usize
+              while (wi < endw && self.ask_bits[wi] == 0u64) {
+                wi = wi + 1usize
+              }
+              if (wi < endw) {
+                word = self.ask_bits[wi]
+              }
+            }
+            if (word != 0u64) {
+              nba = @cast<i32>((wi - base_w) * 64usize + @cast<usize>(@ctz(word)))
+            }
+          }
+          self.best_ask[sym] = nba
+        }
+      }
+    }
+    self.oactive[ju] = 0u8
+  }
+
+  [[gnu::always_inline]]
+  inline fn rest_order(self: &mut Self, j: i32, sym: i32, side: i32, level: i32, qty: u64) {
+    var ju: usize = @cast<usize>(j)
+    var su: usize = @cast<usize>(sym)
+    var lu: usize = @cast<usize>(level)
+    var idx: usize = su * 256usize + lu
+    self.oqty[ju] = @cast<u32>(qty)
+    self.oactive[ju] = 1u8
+    if (side == 0i32) {
+      var prev: i32 = self.bid_tail[idx]
+      self.oprev[ju] = prev
+      self.onext[ju] = -1i32
+      if (prev == -1i32) {
+        self.bid_head[idx] = j
+      } else {
+        self.onext[@cast<usize>(prev)] = j
+      }
+      self.bid_tail[idx] = j
+      var g: usize = su * 256usize + lu
+      self.bid_bits[g >> 6] = self.bid_bits[g >> 6] | (1u64 << @cast<u32>(g & 63usize))
+      if (level > self.best_bid[su]) {
+        self.best_bid[su] = level
+      }
+    } else {
+      var prev: i32 = self.ask_tail[idx]
+      self.oprev[ju] = prev
+      self.onext[ju] = -1i32
+      if (prev == -1i32) {
+        self.ask_head[idx] = j
+      } else {
+        self.onext[@cast<usize>(prev)] = j
+      }
+      self.ask_tail[idx] = j
+      var g: usize = su * 256usize + lu
+      self.ask_bits[g >> 6] = self.ask_bits[g >> 6] | (1u64 << @cast<u32>(g & 63usize))
+      if (level < self.best_ask[su]) {
+        self.best_ask[su] = level
+      }
+    }
+  }
+
+  [[gnu::always_inline]]
+  inline fn release_hold(self: &mut Self, j: i32) {
+    var ju: usize = @cast<usize>(j)
+    var meta: u32 = self.ometa[ju]
+    var sym: usize = @cast<usize>(meta & 7u32)
+    var side: usize = @cast<usize>((meta >> 3u32) & 1u32)
+    var acct: usize = @cast<usize>(meta >> 12u32)
+    var q: u64 = @cast<u64>(self.oqty[ju])
+    if (side == 0usize) {
+      var hd: u64 = self.ohold[ju]
+      if (hd != 0u64) {
+        self.cash[acct] = self.cash[acct] + @cast<i64>(hd)
+        self.cash_hold[acct] = self.cash_hold[acct] - @cast<i64>(hd)
+        self.ohold[ju] = 0u64
+      }
+    } else {
+      if (q != 0u64) {
+        var k: usize = acct * 8usize + sym
+        self.pos[k] = self.pos[k] + @cast<i64>(q)
+        self.pos_hold[k] = self.pos_hold[k] - @cast<i64>(q)
+      }
+    }
+    self.oqty[ju] = 0u32
+  }
+
+  [[gnu::always_inline]]
+  inline fn match_order(self: &mut Self, in_id: i32, sym: i32, side: i32, acct: i32,
+    limit_level: i32, qty0: u64) -> u64 {
+    var qty: u64 = qty0
+    var su: usize = @cast<usize>(sym)
+    var in_u: usize = @cast<usize>(in_id)
+    while (qty > 0u64) {
+      var lvl: i32 = 0i32
+      var idx: usize = 0usize
+      if (side == 0i32) {
+        lvl = self.best_ask[su]
+        if (lvl >= 256i32 || lvl > limit_level) {
+          break
+        }
+        idx = su * 256usize + @cast<usize>(lvl)
+      } else {
+        lvl = self.best_bid[su]
+        if (lvl < 0i32 || lvl < limit_level) {
+          break
+        }
+        idx = su * 256usize + @cast<usize>(lvl)
+      }
+      var k: i32 = 0i32
+      if (side == 0i32) {
+        k = self.ask_head[idx]
+      } else {
+        k = self.bid_head[idx]
+      }
+      var ku: usize = @cast<usize>(k)
+      var kmeta: u32 = self.ometa[ku]
+      var kside: i32 = @cast<i32>((kmeta >> 3u32) & 1u32)
+      var kacct: i32 = @cast<i32>(kmeta >> 12u32)
+      if (kacct == acct) {
+        var remk: u64 = @cast<u64>(self.oqty[ku])
+        self.release_hold(k)
+        self.remove_book(k)
+        self.stp = self.stp + 1u64
+        self.h = (self.h ^ 7u64) * P
+        self.h = (self.h ^ @cast<u64>(k)) * P
+        self.h = (self.h ^ remk) * P
+        continue
+      }
+      var kq: u64 = @cast<u64>(self.oqty[ku])
+      var fill: u64 = (qty < kq) ? qty : kq
+      var tp: u64 = @cast<u64>(price_of(sym, lvl))
+      var nt: u64 = fill * tp
+      var fee: u64 = nt / 1000u64
+      var total: u64 = nt + fee
+      var buyer: i32 = 0i32
+      var seller: i32 = 0i32
+      if (side == 0i32) {
+        buyer = acct
+        seller = kacct
+        self.ohold[in_u] = self.ohold[in_u] - total
+      } else {
+        buyer = kacct
+        seller = acct
+        self.ohold[ku] = self.ohold[ku] - total
+      }
+      var bu: usize = @cast<usize>(buyer)
+      var se: usize = @cast<usize>(seller)
+      self.cash_hold[bu] = self.cash_hold[bu] - @cast<i64>(total)
+      self.cash[se] = self.cash[se] + @cast<i64>(nt)
+      self.cash[255usize] = self.cash[255usize] + @cast<i64>(fee)
+      self.fees = self.fees + fee
+      var pidx_s: usize = se * 8usize + su
+      var pidx_b: usize = bu * 8usize + su
+      self.pos_hold[pidx_s] = self.pos_hold[pidx_s] - @cast<i64>(fill)
+      self.pos[pidx_b] = self.pos[pidx_b] + @cast<i64>(fill)
+      self.fills = self.fills + 1u64
+      self.volume = self.volume + fill
+      self.notional = self.notional + nt
+      self.h = (self.h ^ 8u64) * P
+      self.h = (self.h ^ @cast<u64>(k)) * P
+      self.h = (self.h ^ tp) * P
+      self.h = (self.h ^ fill) * P
+      self.h = (self.h ^ nt) * P
+      self.h = (self.h ^ fee) * P
+      self.h = (self.h ^ @cast<u64>(buyer)) * P
+      self.h = (self.h ^ @cast<u64>(seller)) * P
+      qty = qty - fill
+      kq = kq - fill
+      self.oqty[ku] = @cast<u32>(kq)
+      if (kq == 0u64) {
+        if (kside == 0i32 && self.ohold[ku] != 0u64) {
+          var hd: u64 = self.ohold[ku]
+          var kau: usize = @cast<usize>(kacct)
+          self.cash[kau] = self.cash[kau] + @cast<i64>(hd)
+          self.cash_hold[kau] = self.cash_hold[kau] - @cast<i64>(hd)
+          self.ohold[ku] = 0u64
+        }
+        self.remove_book(k)
+      }
+    }
+    self.oqty[in_u] = @cast<u32>(qty)
+    return qty
+  }
+}
+
+fn run_atomic(a: AllocRef, n: u64) -> i32 {
+  const nu = @cast<usize>(n)
+  var ometa_vec = match Vec<u32>.zeroed(a, nu) {
+    .Ok(v) => v,
+    .Err(_) => { return 1 },
+  }
+  var oqty_vec = match Vec<u32>.zeroed(a, nu) {
+    .Ok(v) => v,
+    .Err(_) => { return 2 },
+  }
+  var ohold_vec = match Vec<u64>.zeroed(a, nu) {
+    .Ok(v) => v,
+    .Err(_) => { return 3 },
+  }
+  var oprev_vec = match Vec<i32>.zeroed(a, nu) {
+    .Ok(v) => v,
+    .Err(_) => { return 4 },
+  }
+  var onext_vec = match Vec<i32>.zeroed(a, nu) {
+    .Ok(v) => v,
+    .Err(_) => { return 5 },
+  }
+  var oactive_vec = match Vec<u8>.zeroed(a, nu) {
+    .Ok(v) => v,
+    .Err(_) => { return 6 },
+  }
+  var book: AtomicVenue = {
+    .ometa = ometa_vec.asMutSlice(),
+    .oqty = oqty_vec.asMutSlice(),
+    .ohold = ohold_vec.asMutSlice(),
+    .oprev = oprev_vec.asMutSlice(),
+    .onext = onext_vec.asMutSlice(),
+    .oactive = oactive_vec.asMutSlice(),
+    .bid_head = {},
+    .bid_tail = {},
+    .ask_head = {},
+    .ask_tail = {},
+    .bid_bits = {},
+    .ask_bits = {},
+    .best_bid = {},
+    .best_ask = {},
+    .cash = {},
+    .cash_hold = {},
+    .pos = {},
+    .pos_hold = {},
+    .accepted = 0u64,
+    .rejected = 0u64,
+    .fills = 0u64,
+    .cancelled = 0u64,
+    .replaced = 0u64,
+    .stp = 0u64,
+    .volume = 0u64,
+    .notional = 0u64,
+    .fees = 0u64,
+    .h = H0,
+    .md = H0,
+  }
+  var li: usize = 0usize
+  while (li < TOTAL_LEVELS) {
+    book.bid_head[li] = -1i32
+    book.bid_tail[li] = -1i32
+    book.ask_head[li] = -1i32
+    book.ask_tail[li] = -1i32
+    li = li + 1usize
+  }
+  var si: usize = 0usize
+  while (si < SYMBOLS) {
+    book.best_bid[si] = -1i32
+    book.best_ask[si] = 256i32
+    si = si + 1usize
+  }
+  var ai: usize = 0usize
+  while (ai < ACCOUNTS) {
+    book.cash[ai] = (ai < USERS) ? INITIAL_CASH : 0i64
+    book.cash_hold[ai] = 0i64
+    ai = ai + 1usize
+  }
+  var pi: usize = 0usize
+  while (pi < TOTAL_LEVELS) {
+    book.pos[pi] = 0i64
+    book.pos_hold[pi] = 0i64
+    pi = pi + 1usize
+  }
+  var ua: usize = 0usize
+  while (ua < USERS) {
+    var base_p: usize = ua * SYMBOLS
+    var sp: usize = 0usize
+    while (sp < SYMBOLS) {
+      book.pos[base_p + sp] = INITIAL_POS
+      sp = sp + 1usize
+    }
+    ua = ua + 1usize
+  }
+
+  var i: u64 = 0u64
+  var h0_acc: u64 = 1013904223u64
+  var sym_acc: u64 = 37u64
+  var level_acc: u64 = 12345u64
+  var acct_acc: u64 = 17u64
+  var target_acc: u64 = 1013904223u64
+
+  while (i < n) {
+    var h0: u64 = h0_acc
+    var kind: u64 = (h0 >> 16u64) % 100u64
+    var qty_u: u64 = 1u64 + (h0 % 1000u64)
+    var sym: i32 = @cast<i32>((sym_acc >> 16u64) & 7u64)
+    var side: i32 = @cast<i32>(i & 1u64)
+    var level: i32 = @cast<i32>((level_acc >> 16u64) & 255u64)
+    var acct: i32 = @cast<i32>((acct_acc >> 16u64) % 255u64)
+    var has_side: i32 = sym * 2i32 + side
+    var su: usize = @cast<usize>(sym)
+    var acct_u: usize = @cast<usize>(acct)
+    var iu: usize = @cast<usize>(i)
+
+    if (kind < 55u64) {
+      var price: i64 = price_of(sym, level)
+      if (side == 0i32) {
+        var nt_r: u64 = qty_u * @cast<u64>(price)
+        var req: u64 = nt_r + nt_r / 1000u64
+        if (book.cash[acct_u] < @cast<i64>(req)) {
+          book.reject(5u64)
+        } else {
+          book.cash[acct_u] = book.cash[acct_u] - @cast<i64>(req)
+          book.cash_hold[acct_u] = book.cash_hold[acct_u] + @cast<i64>(req)
+          book.ohold[iu] = req
+          book.ometa[iu] = encode_meta(sym, side, level, acct)
+          book.oqty[iu] = @cast<u32>(qty_u)
+          book.accepted = book.accepted + 1u64
+          book.h = (book.h ^ 2u64) * P
+          book.h = (book.h ^ i) * P
+          book.h = (book.h ^ @cast<u64>(price)) * P
+          book.h = (book.h ^ qty_u) * P
+          book.h = (book.h ^ @cast<u64>(acct)) * P
+          book.h = (book.h ^ @cast<u64>(has_side)) * P
+          var rem: u64 = book.match_order(@cast<i32>(i), sym, side, acct, level, qty_u)
+          if (rem > 0u64) {
+            book.rest_order(@cast<i32>(i), sym, side, level, rem)
+          } else {
+            book.release_hold(@cast<i32>(i))
+          }
+        }
+      } else {
+        var pidx: usize = acct_u * 8usize + su
+        if (book.pos[pidx] < @cast<i64>(qty_u)) {
+          book.reject(5u64)
+        } else {
+          book.pos[pidx] = book.pos[pidx] - @cast<i64>(qty_u)
+          book.pos_hold[pidx] = book.pos_hold[pidx] + @cast<i64>(qty_u)
+          book.ohold[iu] = 0u64
+          book.ometa[iu] = encode_meta(sym, side, level, acct)
+          book.oqty[iu] = @cast<u32>(qty_u)
+          book.accepted = book.accepted + 1u64
+          book.h = (book.h ^ 2u64) * P
+          book.h = (book.h ^ i) * P
+          book.h = (book.h ^ @cast<u64>(price)) * P
+          book.h = (book.h ^ qty_u) * P
+          book.h = (book.h ^ @cast<u64>(acct)) * P
+          book.h = (book.h ^ @cast<u64>(has_side)) * P
+          var rem: u64 = book.match_order(@cast<i32>(i), sym, side, acct, level, qty_u)
+          if (rem > 0u64) {
+            book.rest_order(@cast<i32>(i), sym, side, level, rem)
+          } else {
+            book.release_hold(@cast<i32>(i))
+          }
+        }
+      }
+    } else if (kind < 65u64) {
+      if (side == 0i32) {
+        var maxp: i64 = price_of(sym, 255i32)
+        var nt_r: u64 = qty_u * @cast<u64>(maxp)
+        var req: u64 = nt_r + nt_r / 1000u64
+        if (book.cash[acct_u] < @cast<i64>(req)) {
+          book.reject(5u64)
+        } else {
+          book.cash[acct_u] = book.cash[acct_u] - @cast<i64>(req)
+          book.cash_hold[acct_u] = book.cash_hold[acct_u] + @cast<i64>(req)
+          book.ohold[iu] = req
+          book.ometa[iu] = encode_meta(sym, side, level, acct)
+          book.oqty[iu] = @cast<u32>(qty_u)
+          book.accepted = book.accepted + 1u64
+          book.h = (book.h ^ 3u64) * P
+          book.h = (book.h ^ i) * P
+          book.h = (book.h ^ qty_u) * P
+          book.h = (book.h ^ @cast<u64>(has_side)) * P
+          var rem: u64 = book.match_order(@cast<i32>(i), sym, side, acct, 256i32, qty_u)
+          if (rem > 0u64) {
+            book.h = (book.h ^ 9u64) * P
+            book.h = (book.h ^ i) * P
+            book.h = (book.h ^ rem) * P
+          }
+          book.release_hold(@cast<i32>(i))
+        }
+      } else {
+        var pidx: usize = acct_u * 8usize + su
+        if (book.pos[pidx] < @cast<i64>(qty_u)) {
+          book.reject(5u64)
+        } else {
+          book.pos[pidx] = book.pos[pidx] - @cast<i64>(qty_u)
+          book.pos_hold[pidx] = book.pos_hold[pidx] + @cast<i64>(qty_u)
+          book.ohold[iu] = 0u64
+          book.ometa[iu] = encode_meta(sym, side, level, acct)
+          book.oqty[iu] = @cast<u32>(qty_u)
+          book.accepted = book.accepted + 1u64
+          book.h = (book.h ^ 3u64) * P
+          book.h = (book.h ^ i) * P
+          book.h = (book.h ^ qty_u) * P
+          book.h = (book.h ^ @cast<u64>(has_side)) * P
+          var rem: u64 = book.match_order(@cast<i32>(i), sym, side, acct, -1i32, qty_u)
+          if (rem > 0u64) {
+            book.h = (book.h ^ 9u64) * P
+            book.h = (book.h ^ i) * P
+            book.h = (book.h ^ rem) * P
+          }
+          book.release_hold(@cast<i32>(i))
+        }
+      }
+    } else if (kind < 80u64) {
+      var target: i32 = -1i32
+      if (i > 0u64) {
+        target = @cast<i32>((target_acc >> 16u64) % i)
+      }
+      if (target < 0i32 || book.oactive[@cast<usize>(target)] == 0u8) {
+        book.reject(2u64)
+      } else {
+        var tu: usize = @cast<usize>(target)
+        var oldq: u64 = @cast<u64>(book.oqty[tu])
+        var tmeta: u32 = book.ometa[tu]
+        var tsym: i32 = @cast<i32>(tmeta & 7u32)
+        var tlevel: i32 = @cast<i32>((tmeta >> 4u32) & 255u32)
+        var olp: i64 = price_of(tsym, tlevel)
+        book.release_hold(target)
+        book.remove_book(target)
+        book.cancelled = book.cancelled + 1u64
+        book.h = (book.h ^ 6u64) * P
+        book.h = (book.h ^ @cast<u64>(target)) * P
+        book.h = (book.h ^ oldq) * P
+        book.h = (book.h ^ @cast<u64>(olp)) * P
+      }
+    } else if (kind < 90u64) {
+      var target: i32 = -1i32
+      if (i > 0u64) {
+        target = @cast<i32>((target_acc >> 16u64) % i)
+      }
+      if (target < 0i32 || book.oactive[@cast<usize>(target)] == 0u8) {
+        book.reject(3u64)
+      } else {
+        var tu: usize = @cast<usize>(target)
+        var tmeta: u32 = book.ometa[tu]
+        var tsym: i32 = @cast<i32>(tmeta & 7u32)
+        var tside: i32 = @cast<i32>((tmeta >> 3u32) & 1u32)
+        var tacct: i32 = @cast<i32>(tmeta >> 12u32)
+        var tsym_u: usize = @cast<usize>(tsym)
+        var tacct_u: usize = @cast<usize>(tacct)
+        var oldq: u64 = @cast<u64>(book.oqty[tu])
+        var oldhold: u64 = (tside == 0i32) ? book.ohold[tu] : 0u64
+        var newp: i64 = price_of(tsym, level)
+        var ok: bool = true
+        var req: u64 = 0u64
+        var pidx: usize = 0usize
+        if (tside == 0i32) {
+          var nt_r: u64 = qty_u * @cast<u64>(newp)
+          req = nt_r + nt_r / 1000u64
+          if (book.cash[tacct_u] + @cast<i64>(oldhold) < @cast<i64>(req)) {
+            ok = false
+          }
+        } else {
+          pidx = tacct_u * 8usize + tsym_u
+          if (book.pos[pidx] + @cast<i64>(oldq) < @cast<i64>(qty_u)) {
+            ok = false
+          }
+        }
+        if (!ok) {
+          book.reject(4u64)
+        } else {
+          book.release_hold(target)
+          book.remove_book(target)
+          if (tside == 0i32) {
+            book.cash[tacct_u] = book.cash[tacct_u] - @cast<i64>(req)
+            book.cash_hold[tacct_u] = book.cash_hold[tacct_u] + @cast<i64>(req)
+            book.ohold[tu] = req
+          } else {
+            book.pos[pidx] = book.pos[pidx] - @cast<i64>(qty_u)
+            book.pos_hold[pidx] = book.pos_hold[pidx] + @cast<i64>(qty_u)
+            book.ohold[tu] = 0u64
+          }
+          book.ometa[tu] = encode_meta(tsym, tside, level, tacct)
+          book.oqty[tu] = @cast<u32>(qty_u)
+          book.replaced = book.replaced + 1u64
+          book.h = (book.h ^ 5u64) * P
+          book.h = (book.h ^ @cast<u64>(target)) * P
+          book.h = (book.h ^ @cast<u64>(newp)) * P
+          book.h = (book.h ^ qty_u) * P
+          var rem: u64 = book.match_order(target, tsym, tside, tacct, level, qty_u)
+          if (rem > 0u64) {
+            book.rest_order(target, tsym, tside, level, rem)
+          } else {
+            book.release_hold(target)
+          }
+        }
+      }
+    } else if (kind < 95u64) {
+      var price: i64 = price_of(sym, level)
+      if (side == 0i32) {
+        var nt_r: u64 = qty_u * @cast<u64>(price)
+        var req: u64 = nt_r + nt_r / 1000u64
+        if (book.cash[acct_u] < @cast<i64>(req)) {
+          book.reject(5u64)
+        } else {
+          book.cash[acct_u] = book.cash[acct_u] - @cast<i64>(req)
+          book.cash_hold[acct_u] = book.cash_hold[acct_u] + @cast<i64>(req)
+          book.ohold[iu] = req
+          book.ometa[iu] = encode_meta(sym, side, level, acct)
+          book.oqty[iu] = @cast<u32>(qty_u)
+          book.accepted = book.accepted + 1u64
+          book.h = (book.h ^ 4u64) * P
+          book.h = (book.h ^ i) * P
+          book.h = (book.h ^ @cast<u64>(price)) * P
+          book.h = (book.h ^ qty_u) * P
+          book.h = (book.h ^ @cast<u64>(acct)) * P
+          book.h = (book.h ^ @cast<u64>(has_side)) * P
+          var rem: u64 = book.match_order(@cast<i32>(i), sym, side, acct, level, qty_u)
+          if (rem > 0u64) {
+            book.h = (book.h ^ 9u64) * P
+            book.h = (book.h ^ i) * P
+            book.h = (book.h ^ rem) * P
+          }
+          book.release_hold(@cast<i32>(i))
+        }
+      } else {
+        var pidx: usize = acct_u * 8usize + su
+        if (book.pos[pidx] < @cast<i64>(qty_u)) {
+          book.reject(5u64)
+        } else {
+          book.pos[pidx] = book.pos[pidx] - @cast<i64>(qty_u)
+          book.pos_hold[pidx] = book.pos_hold[pidx] + @cast<i64>(qty_u)
+          book.ohold[iu] = 0u64
+          book.ometa[iu] = encode_meta(sym, side, level, acct)
+          book.oqty[iu] = @cast<u32>(qty_u)
+          book.accepted = book.accepted + 1u64
+          book.h = (book.h ^ 4u64) * P
+          book.h = (book.h ^ i) * P
+          book.h = (book.h ^ @cast<u64>(price)) * P
+          book.h = (book.h ^ qty_u) * P
+          book.h = (book.h ^ @cast<u64>(acct)) * P
+          book.h = (book.h ^ @cast<u64>(has_side)) * P
+          var rem: u64 = book.match_order(@cast<i32>(i), sym, side, acct, level, qty_u)
+          if (rem > 0u64) {
+            book.h = (book.h ^ 9u64) * P
+            book.h = (book.h ^ i) * P
+            book.h = (book.h ^ rem) * P
+          }
+          book.release_hold(@cast<i32>(i))
+        }
+      }
+    } else {
+      book.reject(1u64)
+    }
+
+    book.md = (book.md ^ @cast<u64>(sym + 1i32)) * P
+    book.md = (book.md ^ @cast<u64>(book.best_bid[su] + 1i32)) * P
+    book.md = (book.md ^ @cast<u64>(book.best_ask[su])) * P
+
+    i = i + 1u64
+    h0_acc = h0_acc + 2654435761u64
+    sym_acc = sym_acc + 2246822519u64
+    level_acc = level_acc + 1103515245u64
+    acct_acc = acct_acc + 3266489917u64
+    target_acc = target_acc + 1664525u64
+  }
+
+  var ledger: u64 = H0
+  var la: usize = 0usize
+  while (la < ACCOUNTS) {
+    ledger = (ledger ^ @cast<u64>(book.cash[la])) * P
+    ledger = (ledger ^ @cast<u64>(book.cash_hold[la])) * P
+    var lbase: usize = la * SYMBOLS
+    var ls: usize = 0usize
+    while (ls < SYMBOLS) {
+      ledger = (ledger ^ @cast<u64>(book.pos[lbase + ls])) * P
+      ledger = (ledger ^ @cast<u64>(book.pos_hold[lbase + ls])) * P
+      ls = ls + 1usize
+    }
+    la = la + 1usize
+  }
+
+  var bookh: u64 = H0
+  var j: usize = 0usize
+  while (j < nu) {
+    if (book.oactive[j] != 0u8) {
+      bookh = (bookh ^ @cast<u64>(j)) * P
+      bookh = (bookh ^ @cast<u64>(book.ometa[j])) * P
+      bookh = (bookh ^ @cast<u64>(book.oqty[j])) * P
+      bookh = (bookh ^ book.ohold[j]) * P
+    }
+    j = j + 1usize
+  }
+
+  var out = ByteBuf.new(a)
+  _ = out.pushStr("atomic ")
+  _ = out.pushU64(n)
+  _ = out.pushStr(" accepted=")
+  _ = out.pushU64(book.accepted)
+  _ = out.pushStr(" rejected=")
+  _ = out.pushU64(book.rejected)
+  _ = out.pushStr(" fills=")
+  _ = out.pushU64(book.fills)
+  _ = out.pushStr(" cancelled=")
+  _ = out.pushU64(book.cancelled)
+  _ = out.pushStr(" replaced=")
+  _ = out.pushU64(book.replaced)
+  _ = out.pushStr(" stp=")
+  _ = out.pushU64(book.stp)
+  _ = out.pushStr(" volume=")
+  _ = out.pushU64(book.volume)
+  _ = out.pushStr(" notional=")
+  _ = out.pushU64(book.notional)
+  _ = out.pushStr(" fees=")
+  _ = out.pushU64(book.fees)
+  _ = out.pushStr(" md=")
+  _ = out.pushU64(book.md)
+  _ = out.pushStr(" ledger=")
+  _ = out.pushU64(ledger)
+  _ = out.pushStr(" book=")
+  _ = out.pushU64(bookh)
+  _ = out.pushStr(" checksum=")
+  _ = out.pushU64(book.h)
+  io.println(out.asStr())
+  return 0
+}
+
+fn argEnd(data: &[u8], start: usize) -> usize {
+  var p: usize = start
+  while (p < data.len && data[p] != 0u8) {
+    p = p + 1usize
+  }
+  return p
+}
+
+fn argEq(data: &[u8], start: usize, end: usize, lit: str) -> bool {
+  if (end < start || end - start != lit.len) {
+    return false
+  }
+  var k: usize = 0usize
+  while (k < lit.len) {
+    if (data[start + k] != @cast<u8>(lit[k])) {
+      return false
+    }
+    k = k + 1usize
+  }
+  return true
+}
+
+fn parseNArg(data: &[u8], start: usize, end: usize) -> Option<u64> {
+  if (start == end) {
+    return .None
+  }
+  var v: u64 = 0u64
+  var k: usize = start
+  while (k < end) {
+    var c: u8 = data[k]
+    if (c < 48u8 || c > 57u8) {
+      return .None
+    }
+    v = v * 10u64 + @cast<u64>(c - 48u8)
+    k = k + 1usize
+  }
+  return .Some(v)
+}
+
+fn main() -> i32 {
+  var sys = SystemAllocator.new()
+  var a = sys.allocRef()
+  var argsBuf = match fs.readFile(a, "/proc/self/cmdline") {
+    .Ok(v) => v,
+    .Err(_) => { return 2 },
+  }
+  var data = argsBuf.asBytes()
+  var p: usize = argEnd(data, 0usize)
+  if (p >= data.len) {
+    return 2
+  }
+  p = p + 1usize
+  if (p >= data.len) {
+    return 2
+  }
+  var cmd_start: usize = p
+  var cmd_end: usize = argEnd(data, p)
+  if (cmd_end == cmd_start) {
+    return 2
+  }
+  var n_start: usize = cmd_end
+  var n_end: usize = cmd_end
+  var has_n: bool = false
+  if (cmd_end < data.len && data[cmd_end] == 0u8) {
+    var q: usize = cmd_end + 1usize
+    if (q < data.len) {
+      n_start = q
+      n_end = argEnd(data, q)
+      has_n = true
+    }
+  }
+  var n: u64 = 1000000u64
+  if (has_n) {
+    match parseNArg(data, n_start, n_end) {
+      .Some(v) => { n = v },
+      .None => { return 3 },
+    }
+  }
+  if (argEq(data, cmd_start, cmd_end, "atomic")) {
+    return run_atomic(a, n)
+  }
+  return 4
+}

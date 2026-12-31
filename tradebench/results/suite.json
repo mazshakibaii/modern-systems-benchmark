@@ -1,0 +1,1161 @@
+{
+  "modes": {
+    "match": [
+      5000000,
+      11
+    ],
+    "settle": [
+      5000000,
+      15
+    ],
+    "exchange": [
+      1000000,
+      9
+    ],
+    "latency": [
+      1000000,
+      7
+    ],
+    "parse": [
+      1000000,
+      9
+    ],
+    "settle2": [
+      5000000,
+      11
+    ],
+    "atomic": [
+      1000000,
+      9
+    ]
+  },
+  "correctness": {
+    "cpp-gcc": {
+      "small_ok": true,
+      "settle2_23_boundary_ok": true,
+      "match_5000000_output": "match 5000000 trades=3767752 volume=96073725 notional=1007964924267 checksum=890272742463232517",
+      "match_5000000_expected_ok": true,
+      "settle_5000000_output": "settle 5000000 postings=315392 netted=308626175696 checksum=17112988358752451463",
+      "settle_5000000_expected_ok": true,
+      "exchange_1000000_output": "exchange 1000000 accepted=510323 rejected=488411 fills=458026 cancelled=758 replaced=508 stp=1348 volume=92604670 notional=11889977929787 md=15539463480944068926 checksum=16264784287025433297",
+      "exchange_1000000_expected_ok": true,
+      "latency_checksum_ok": true,
+      "latency_match_output_ok": true,
+      "latency_samples": [
+        {
+          "p50_ns": 40,
+          "p99_ns": 271,
+          "p999_ns": 2355,
+          "p9999_ns": 5401,
+          "checksum": 11457632501054537540
+        }
+      ],
+      "parse_1000000_output": "parse 1000000 accepted=740747 rejected=259253 new=576136 cancel=164611 checksum=4556636227002515119",
+      "parse_1000000_expected_ok": true,
+      "settle2_5000000_output": "settle2 5000000 accepted=3413491 rejected=1586509 duplicates=217391 insufficient=1367949 self=1169 postings=315371 netted=108268700510 checksum=18201660967595608923",
+      "settle2_5000000_expected_ok": true
+    },
+    "cpp-clang": {
+      "small_ok": true,
+      "settle2_23_boundary_ok": true,
+      "match_5000000_output": "match 5000000 trades=3767752 volume=96073725 notional=1007964924267 checksum=890272742463232517",
+      "match_5000000_expected_ok": true,
+      "settle_5000000_output": "settle 5000000 postings=315392 netted=308626175696 checksum=17112988358752451463",
+      "settle_5000000_expected_ok": true,
+      "exchange_1000000_output": "exchange 1000000 accepted=510323 rejected=488411 fills=458026 cancelled=758 replaced=508 stp=1348 volume=92604670 notional=11889977929787 md=15539463480944068926 checksum=16264784287025433297",
+      "exchange_1000000_expected_ok": true,
+      "latency_checksum_ok": true,
+      "latency_match_output_ok": true,
+      "latency_samples": [
+        {
+          "p50_ns": 31,
+          "p99_ns": 311,
+          "p999_ns": 451,
+          "p9999_ns": 6733,
+          "checksum": 11457632501054537540
+        }
+      ],
+      "parse_1000000_output": "parse 1000000 accepted=740747 rejected=259253 new=576136 cancel=164611 checksum=4556636227002515119",
+      "parse_1000000_expected_ok": true,
+      "settle2_5000000_output": "settle2 5000000 accepted=3413491 rejected=1586509 duplicates=217391 insufficient=1367949 self=1169 postings=315371 netted=108268700510 checksum=18201660967595608923",
+      "settle2_5000000_expected_ok": true
+    },
+    "cpp-ftlc": {
+      "small_ok": true,
+      "settle2_23_boundary_ok": true,
+      "match_5000000_output": "match 5000000 trades=3767752 volume=96073725 notional=1007964924267 checksum=890272742463232517",
+      "match_5000000_expected_ok": true,
+      "settle_5000000_output": "settle 5000000 postings=315392 netted=308626175696 checksum=17112988358752451463",
+      "settle_5000000_expected_ok": true,
+      "exchange_1000000_output": "exchange 1000000 accepted=510323 rejected=488411 fills=458026 cancelled=758 replaced=508 stp=1348 volume=92604670 notional=11889977929787 md=15539463480944068926 checksum=16264784287025433297",
+      "exchange_1000000_expected_ok": true,
+      "latency_checksum_ok": true,
+      "latency_match_output_ok": true,
+      "latency_samples": [
+        {
+          "p50_ns": 40,
+          "p99_ns": 260,
+          "p999_ns": 310,
+          "p9999_ns": 3367,
+          "checksum": 11457632501054537540
+        }
+      ],
+      "parse_1000000_output": "parse 1000000 accepted=740747 rejected=259253 new=576136 cancel=164611 checksum=4556636227002515119",
+      "parse_1000000_expected_ok": true,
+      "settle2_5000000_output": "settle2 5000000 accepted=3413491 rejected=1586509 duplicates=217391 insufficient=1367949 self=1169 postings=315371 netted=108268700510 checksum=18201660967595608923",
+      "settle2_5000000_expected_ok": true
+    },
+    "rust": {
+      "small_ok": true,
+      "settle2_23_boundary_ok": true,
+      "match_5000000_output": "match 5000000 trades=3767752 volume=96073725 notional=1007964924267 checksum=890272742463232517",
+      "match_5000000_expected_ok": true,
+      "settle_5000000_output": "settle 5000000 postings=315392 netted=308626175696 checksum=17112988358752451463",
+      "settle_5000000_expected_ok": true,
+      "exchange_1000000_output": "exchange 1000000 accepted=510323 rejected=488411 fills=458026 cancelled=758 replaced=508 stp=1348 volume=92604670 notional=11889977929787 md=15539463480944068926 checksum=16264784287025433297",
+      "exchange_1000000_expected_ok": true,
+      "latency_checksum_ok": true,
+      "latency_match_output_ok": true,
+      "latency_samples": [
+        {
+          "p50_ns": 40,
+          "p99_ns": 371,
+          "p999_ns": 1453,
+          "p9999_ns": 19147,
+          "checksum": 11457632501054537540
+        }
+      ],
+      "parse_1000000_output": "parse 1000000 accepted=740747 rejected=259253 new=576136 cancel=164611 checksum=4556636227002515119",
+      "parse_1000000_expected_ok": true,
+      "settle2_5000000_output": "settle2 5000000 accepted=3413491 rejected=1586509 duplicates=217391 insufficient=1367949 self=1169 postings=315371 netted=108268700510 checksum=18201660967595608923",
+      "settle2_5000000_expected_ok": true
+    },
+    "blood": {
+      "small_ok": true,
+      "settle2_23_boundary_ok": true,
+      "match_5000000_output": "match 5000000 trades=3767752 volume=96073725 notional=1007964924267 checksum=890272742463232517",
+      "match_5000000_expected_ok": true,
+      "settle_5000000_output": "settle 5000000 postings=315392 netted=308626175696 checksum=17112988358752451463",
+      "settle_5000000_expected_ok": true,
+      "exchange_1000000_output": "exchange 1000000 accepted=510323 rejected=488411 fills=458026 cancelled=758 replaced=508 stp=1348 volume=92604670 notional=11889977929787 md=15539463480944068926 checksum=16264784287025433297",
+      "exchange_1000000_expected_ok": true,
+      "latency_checksum_ok": true,
+      "latency_match_output_ok": true,
+      "latency_samples": [
+        {
+          "p50_ns": 40,
+          "p99_ns": 401,
+          "p999_ns": 3257,
+          "p9999_ns": 15039,
+          "checksum": 11457632501054537540
+        }
+      ],
+      "parse_1000000_output": "parse 1000000 accepted=740747 rejected=259253 new=576136 cancel=164611 checksum=4556636227002515119",
+      "parse_1000000_expected_ok": true,
+      "settle2_5000000_output": "settle2 5000000 accepted=3413491 rejected=1586509 duplicates=217391 insufficient=1367949 self=1169 postings=315371 netted=108268700510 checksum=18201660967595608923",
+      "settle2_5000000_expected_ok": true
+    },
+    "kova": {
+      "small_ok": true,
+      "settle2_23_boundary_ok": true,
+      "match_5000000_output": "match 5000000 trades=3767752 volume=96073725 notional=1007964924267 checksum=890272742463232517",
+      "match_5000000_expected_ok": true,
+      "settle_5000000_output": "settle 5000000 postings=315392 netted=308626175696 checksum=17112988358752451463",
+      "settle_5000000_expected_ok": true,
+      "exchange_1000000_output": "exchange 1000000 accepted=510323 rejected=488411 fills=458026 cancelled=758 replaced=508 stp=1348 volume=92604670 notional=11889977929787 md=15539463480944068926 checksum=16264784287025433297",
+      "exchange_1000000_expected_ok": true,
+      "latency_checksum_ok": true,
+      "latency_match_output_ok": true,
+      "latency_samples": [
+        {
+          "p50_ns": 40,
+          "p99_ns": 371,
+          "p999_ns": 2665,
+          "p9999_ns": 4388,
+          "checksum": 11457632501054537540
+        }
+      ],
+      "parse_1000000_output": "parse 1000000 accepted=740747 rejected=259253 new=576136 cancel=164611 checksum=4556636227002515119",
+      "parse_1000000_expected_ok": true,
+      "settle2_5000000_output": "settle2 5000000 accepted=3413491 rejected=1586509 duplicates=217391 insufficient=1367949 self=1169 postings=315371 netted=108268700510 checksum=18201660967595608923",
+      "settle2_5000000_expected_ok": true
+    },
+    "silk": {
+      "small_ok": true,
+      "settle2_23_boundary_ok": true,
+      "match_5000000_output": "match 5000000 trades=3767752 volume=96073725 notional=1007964924267 checksum=890272742463232517",
+      "match_5000000_expected_ok": true,
+      "settle_5000000_output": "settle 5000000 postings=315392 netted=308626175696 checksum=17112988358752451463",
+      "settle_5000000_expected_ok": true,
+      "exchange_1000000_output": "exchange 1000000 accepted=510323 rejected=488411 fills=458026 cancelled=758 replaced=508 stp=1348 volume=92604670 notional=11889977929787 md=15539463480944068926 checksum=16264784287025433297",
+      "exchange_1000000_expected_ok": true,
+      "latency_checksum_ok": true,
+      "latency_match_output_ok": true,
+      "latency_samples": [
+        {
+          "p50_ns": 40,
+          "p99_ns": 71,
+          "p999_ns": 140,
+          "p9999_ns": 3767,
+          "checksum": 11457632501054537540
+        }
+      ],
+      "parse_1000000_output": "parse 1000000 accepted=740747 rejected=259253 new=576136 cancel=164611 checksum=4556636227002515119",
+      "parse_1000000_expected_ok": true,
+      "settle2_5000000_output": "settle2 5000000 accepted=3413491 rejected=1586509 duplicates=217391 insufficient=1367949 self=1169 postings=315371 netted=108268700510 checksum=18201660967595608923",
+      "settle2_5000000_expected_ok": true
+    },
+    "rust-safe": {
+      "small_ok": true,
+      "settle2_23_boundary_ok": true,
+      "match_5000000_output": "match 5000000 trades=3767752 volume=96073725 notional=1007964924267 checksum=890272742463232517",
+      "match_5000000_expected_ok": true,
+      "settle_5000000_output": "settle 5000000 postings=315392 netted=308626175696 checksum=17112988358752451463",
+      "settle_5000000_expected_ok": true,
+      "exchange_1000000_output": "exchange 1000000 accepted=510323 rejected=488411 fills=458026 cancelled=758 replaced=508 stp=1348 volume=92604670 notional=11889977929787 md=15539463480944068926 checksum=16264784287025433297",
+      "exchange_1000000_expected_ok": true,
+      "latency_checksum_ok": true,
+      "latency_match_output_ok": true,
+      "latency_samples": [
+        {
+          "p50_ns": 40,
+          "p99_ns": 291,
+          "p999_ns": 3136,
+          "p9999_ns": 17674,
+          "checksum": 11457632501054537540
+        }
+      ],
+      "parse_1000000_output": "parse 1000000 accepted=740747 rejected=259253 new=576136 cancel=164611 checksum=4556636227002515119",
+      "parse_1000000_expected_ok": true,
+      "settle2_5000000_output": "settle2 5000000 accepted=3413491 rejected=1586509 duplicates=217391 insufficient=1367949 self=1169 postings=315371 netted=108268700510 checksum=18201660967595608923",
+      "settle2_5000000_expected_ok": true
+    },
+    "silk-safe": {
+      "small_ok": true,
+      "settle2_23_boundary_ok": true,
+      "match_5000000_output": "match 5000000 trades=3767752 volume=96073725 notional=1007964924267 checksum=890272742463232517",
+      "match_5000000_expected_ok": true,
+      "settle_5000000_output": "settle 5000000 postings=315392 netted=308626175696 checksum=17112988358752451463",
+      "settle_5000000_expected_ok": true,
+      "exchange_1000000_output": "exchange 1000000 accepted=510323 rejected=488411 fills=458026 cancelled=758 replaced=508 stp=1348 volume=92604670 notional=11889977929787 md=15539463480944068926 checksum=16264784287025433297",
+      "exchange_1000000_expected_ok": true,
+      "latency_checksum_ok": true,
+      "latency_match_output_ok": true,
+      "latency_samples": [
+        {
+          "p50_ns": 40,
+          "p99_ns": 70,
+          "p999_ns": 110,
+          "p9999_ns": 3187,
+          "checksum": 11457632501054537540
+        }
+      ],
+      "parse_1000000_output": "parse 1000000 accepted=740747 rejected=259253 new=576136 cancel=164611 checksum=4556636227002515119",
+      "parse_1000000_expected_ok": true,
+      "settle2_5000000_output": "settle2 5000000 accepted=3413491 rejected=1586509 duplicates=217391 insufficient=1367949 self=1169 postings=315371 netted=108268700510 checksum=18201660967595608923",
+      "settle2_5000000_expected_ok": true
+    },
+    "kova-safe": {
+      "small_ok": true,
+      "settle2_23_boundary_ok": true,
+      "match_5000000_output": "match 5000000 trades=3767752 volume=96073725 notional=1007964924267 checksum=890272742463232517",
+      "match_5000000_expected_ok": true,
+      "settle_5000000_output": "settle 5000000 postings=315392 netted=308626175696 checksum=17112988358752451463",
+      "settle_5000000_expected_ok": true,
+      "exchange_1000000_output": "exchange 1000000 accepted=510323 rejected=488411 fills=458026 cancelled=758 replaced=508 stp=1348 volume=92604670 notional=11889977929787 md=15539463480944068926 checksum=16264784287025433297",
+      "exchange_1000000_expected_ok": true,
+      "latency_checksum_ok": true,
+      "latency_match_output_ok": true,
+      "latency_samples": [
+        {
+          "p50_ns": 40,
+          "p99_ns": 301,
+          "p999_ns": 2625,
+          "p9999_ns": 4309,
+          "checksum": 11457632501054537540
+        }
+      ],
+      "parse_1000000_output": "parse 1000000 accepted=740747 rejected=259253 new=576136 cancel=164611 checksum=4556636227002515119",
+      "parse_1000000_expected_ok": true,
+      "settle2_5000000_output": "settle2 5000000 accepted=3413491 rejected=1586509 duplicates=217391 insufficient=1367949 self=1169 postings=315371 netted=108268700510 checksum=18201660967595608923",
+      "settle2_5000000_expected_ok": true
+    },
+    "blood-safe": {
+      "small_ok": true,
+      "settle2_23_boundary_ok": true,
+      "match_5000000_output": "match 5000000 trades=3767752 volume=96073725 notional=1007964924267 checksum=890272742463232517",
+      "match_5000000_expected_ok": true,
+      "settle_5000000_output": "settle 5000000 postings=315392 netted=308626175696 checksum=17112988358752451463",
+      "settle_5000000_expected_ok": true,
+      "exchange_1000000_output": "exchange 1000000 accepted=510323 rejected=488411 fills=458026 cancelled=758 replaced=508 stp=1348 volume=92604670 notional=11889977929787 md=15539463480944068926 checksum=16264784287025433297",
+      "exchange_1000000_expected_ok": true,
+      "latency_checksum_ok": true,
+      "latency_match_output_ok": true,
+      "latency_samples": [
+        {
+          "p50_ns": 40,
+          "p99_ns": 421,
+          "p999_ns": 3066,
+          "p9999_ns": 13686,
+          "checksum": 11457632501054537540
+        }
+      ],
+      "parse_1000000_output": "parse 1000000 accepted=740747 rejected=259253 new=576136 cancel=164611 checksum=4556636227002515119",
+      "parse_1000000_expected_ok": true,
+      "settle2_5000000_output": "settle2 5000000 accepted=3413491 rejected=1586509 duplicates=217391 insufficient=1367949 self=1169 postings=315371 netted=108268700510 checksum=18201660967595608923",
+      "settle2_5000000_expected_ok": true
+    },
+    "cpp-gcc-atomic": {
+      "small_ok": true,
+      "atomic_1_ok": true,
+      "atomic_23_ok": true,
+      "atomic_1000_ok": true,
+      "atomic_100000_ok": true,
+      "atomic_1000000_output": "atomic 1000000 accepted=659827 rejected=333482 fills=582198 cancelled=3784 replaced=2907 stp=699 volume=144234324 notional=19419825277741 fees=19419538742 md=1934988000586645416 ledger=5936178407390876809 book=7833875079956122996 checksum=17774190433334410520",
+      "atomic_1000000_expected_ok": true
+    },
+    "cpp-clang-atomic": {
+      "small_ok": true,
+      "atomic_1_ok": true,
+      "atomic_23_ok": true,
+      "atomic_1000_ok": true,
+      "atomic_100000_ok": true,
+      "atomic_1000000_output": "atomic 1000000 accepted=659827 rejected=333482 fills=582198 cancelled=3784 replaced=2907 stp=699 volume=144234324 notional=19419825277741 fees=19419538742 md=1934988000586645416 ledger=5936178407390876809 book=7833875079956122996 checksum=17774190433334410520",
+      "atomic_1000000_expected_ok": true
+    },
+    "cpp-ftlc-atomic": {
+      "small_ok": true,
+      "atomic_1_ok": true,
+      "atomic_23_ok": true,
+      "atomic_1000_ok": true,
+      "atomic_100000_ok": true,
+      "atomic_1000000_output": "atomic 1000000 accepted=659827 rejected=333482 fills=582198 cancelled=3784 replaced=2907 stp=699 volume=144234324 notional=19419825277741 fees=19419538742 md=1934988000586645416 ledger=5936178407390876809 book=7833875079956122996 checksum=17774190433334410520",
+      "atomic_1000000_expected_ok": true
+    },
+    "rust-atomic": {
+      "small_ok": true,
+      "atomic_1_ok": true,
+      "atomic_23_ok": true,
+      "atomic_1000_ok": true,
+      "atomic_100000_ok": true,
+      "atomic_1000000_output": "atomic 1000000 accepted=659827 rejected=333482 fills=582198 cancelled=3784 replaced=2907 stp=699 volume=144234324 notional=19419825277741 fees=19419538742 md=1934988000586645416 ledger=5936178407390876809 book=7833875079956122996 checksum=17774190433334410520",
+      "atomic_1000000_expected_ok": true
+    },
+    "blood-atomic": {
+      "small_ok": true,
+      "atomic_1_ok": true,
+      "atomic_23_ok": true,
+      "atomic_1000_ok": true,
+      "atomic_100000_ok": true,
+      "atomic_1000000_output": "atomic 1000000 accepted=659827 rejected=333482 fills=582198 cancelled=3784 replaced=2907 stp=699 volume=144234324 notional=19419825277741 fees=19419538742 md=1934988000586645416 ledger=5936178407390876809 book=7833875079956122996 checksum=17774190433334410520",
+      "atomic_1000000_expected_ok": true
+    },
+    "kova-atomic": {
+      "small_ok": true,
+      "atomic_1_ok": true,
+      "atomic_23_ok": true,
+      "atomic_1000_ok": true,
+      "atomic_100000_ok": true,
+      "atomic_1000000_output": "atomic 1000000 accepted=659827 rejected=333482 fills=582198 cancelled=3784 replaced=2907 stp=699 volume=144234324 notional=19419825277741 fees=19419538742 md=1934988000586645416 ledger=5936178407390876809 book=7833875079956122996 checksum=17774190433334410520",
+      "atomic_1000000_expected_ok": true
+    },
+    "silk-atomic": {
+      "small_ok": true,
+      "atomic_1_ok": true,
+      "atomic_23_ok": true,
+      "atomic_1000_ok": true,
+      "atomic_100000_ok": true,
+      "atomic_1000000_output": "atomic 1000000 accepted=659827 rejected=333482 fills=582198 cancelled=3784 replaced=2907 stp=699 volume=144234324 notional=19419825277741 fees=19419538742 md=1934988000586645416 ledger=5936178407390876809 book=7833875079956122996 checksum=17774190433334410520",
+      "atomic_1000000_expected_ok": true
+    },
+    "rust-atomic-safe": {
+      "small_ok": true,
+      "atomic_1_ok": true,
+      "atomic_23_ok": true,
+      "atomic_1000_ok": true,
+      "atomic_100000_ok": true,
+      "atomic_1000000_output": "atomic 1000000 accepted=659827 rejected=333482 fills=582198 cancelled=3784 replaced=2907 stp=699 volume=144234324 notional=19419825277741 fees=19419538742 md=1934988000586645416 ledger=5936178407390876809 book=7833875079956122996 checksum=17774190433334410520",
+      "atomic_1000000_expected_ok": true
+    },
+    "blood-atomic-safe": {
+      "small_ok": true,
+      "atomic_1_ok": true,
+      "atomic_23_ok": true,
+      "atomic_1000_ok": true,
+      "atomic_100000_ok": true,
+      "atomic_1000000_output": "atomic 1000000 accepted=659827 rejected=333482 fills=582198 cancelled=3784 replaced=2907 stp=699 volume=144234324 notional=19419825277741 fees=19419538742 md=1934988000586645416 ledger=5936178407390876809 book=7833875079956122996 checksum=17774190433334410520",
+      "atomic_1000000_expected_ok": true
+    },
+    "silk-atomic-safe": {
+      "small_ok": true,
+      "atomic_1_ok": true,
+      "atomic_23_ok": true,
+      "atomic_1000_ok": true,
+      "atomic_100000_ok": true,
+      "atomic_1000000_output": "atomic 1000000 accepted=659827 rejected=333482 fills=582198 cancelled=3784 replaced=2907 stp=699 volume=144234324 notional=19419825277741 fees=19419538742 md=1934988000586645416 ledger=5936178407390876809 book=7833875079956122996 checksum=17774190433334410520",
+      "atomic_1000000_expected_ok": true
+    },
+    "kova-atomic-safe": {
+      "small_ok": true,
+      "atomic_1_ok": true,
+      "atomic_23_ok": true,
+      "atomic_1000_ok": true,
+      "atomic_100000_ok": true,
+      "atomic_1000000_output": "atomic 1000000 accepted=659827 rejected=333482 fills=582198 cancelled=3784 replaced=2907 stp=699 volume=144234324 notional=19419825277741 fees=19419538742 md=1934988000586645416 ledger=5936178407390876809 book=7833875079956122996 checksum=17774190433334410520",
+      "atomic_1000000_expected_ok": true
+    }
+  },
+  "runtime_ms": {
+    "match": {
+      "cpp-gcc": {
+        "median_ms": 185.613,
+        "min_ms": 174.365,
+        "p95_ms": 207.265,
+        "runs": 11
+      },
+      "cpp-clang": {
+        "median_ms": 197.558,
+        "min_ms": 189.073,
+        "p95_ms": 211.571,
+        "runs": 11
+      },
+      "cpp-ftlc": {
+        "median_ms": 174.789,
+        "min_ms": 163.492,
+        "p95_ms": 225.797,
+        "runs": 11
+      },
+      "rust": {
+        "median_ms": 342.678,
+        "min_ms": 316.399,
+        "p95_ms": 352.612,
+        "runs": 11
+      },
+      "blood": {
+        "median_ms": 286.711,
+        "min_ms": 265.063,
+        "p95_ms": 305.602,
+        "runs": 11
+      },
+      "kova": {
+        "median_ms": 250.238,
+        "min_ms": 244.293,
+        "p95_ms": 270.444,
+        "runs": 11
+      },
+      "silk": {
+        "median_ms": 60.227,
+        "min_ms": 54.649,
+        "p95_ms": 65.944,
+        "runs": 11
+      },
+      "rust-safe": {
+        "median_ms": 326.774,
+        "min_ms": 305.72,
+        "p95_ms": 424.764,
+        "runs": 11
+      },
+      "silk-safe": {
+        "median_ms": 64.535,
+        "min_ms": 59.831,
+        "p95_ms": 68.663,
+        "runs": 11
+      },
+      "kova-safe": {
+        "median_ms": 220.267,
+        "min_ms": 214.265,
+        "p95_ms": 233.662,
+        "runs": 11
+      },
+      "blood-safe": {
+        "median_ms": 273.892,
+        "min_ms": 257.068,
+        "p95_ms": 301.817,
+        "runs": 11
+      }
+    },
+    "settle": {
+      "cpp-gcc": {
+        "median_ms": 13.43,
+        "min_ms": 12.736,
+        "p95_ms": 14.1,
+        "runs": 15
+      },
+      "cpp-clang": {
+        "median_ms": 15.11,
+        "min_ms": 14.883,
+        "p95_ms": 16.323,
+        "runs": 15
+      },
+      "cpp-ftlc": {
+        "median_ms": 12.191,
+        "min_ms": 11.542,
+        "p95_ms": 12.82,
+        "runs": 15
+      },
+      "rust": {
+        "median_ms": 15.216,
+        "min_ms": 14.301,
+        "p95_ms": 16.44,
+        "runs": 15
+      },
+      "blood": {
+        "median_ms": 15.257,
+        "min_ms": 14.549,
+        "p95_ms": 16.27,
+        "runs": 15
+      },
+      "kova": {
+        "median_ms": 13.603,
+        "min_ms": 13.075,
+        "p95_ms": 14.017,
+        "runs": 15
+      },
+      "silk": {
+        "median_ms": 13.379,
+        "min_ms": 13.049,
+        "p95_ms": 13.773,
+        "runs": 15
+      },
+      "rust-safe": {
+        "median_ms": 14.825,
+        "min_ms": 14.444,
+        "p95_ms": 15.987,
+        "runs": 15
+      },
+      "silk-safe": {
+        "median_ms": 12.643,
+        "min_ms": 12.322,
+        "p95_ms": 13.205,
+        "runs": 15
+      },
+      "kova-safe": {
+        "median_ms": 13.272,
+        "min_ms": 12.701,
+        "p95_ms": 14.056,
+        "runs": 15
+      },
+      "blood-safe": {
+        "median_ms": 14.956,
+        "min_ms": 14.416,
+        "p95_ms": 15.665,
+        "runs": 15
+      }
+    },
+    "exchange": {
+      "cpp-gcc": {
+        "median_ms": 36.394,
+        "min_ms": 33.542,
+        "p95_ms": 40.818,
+        "runs": 9
+      },
+      "cpp-clang": {
+        "median_ms": 35.0,
+        "min_ms": 33.322,
+        "p95_ms": 40.374,
+        "runs": 9
+      },
+      "cpp-ftlc": {
+        "median_ms": 33.027,
+        "min_ms": 32.172,
+        "p95_ms": 39.784,
+        "runs": 9
+      },
+      "rust": {
+        "median_ms": 36.493,
+        "min_ms": 31.125,
+        "p95_ms": 55.531,
+        "runs": 9
+      },
+      "blood": {
+        "median_ms": 36.08,
+        "min_ms": 32.048,
+        "p95_ms": 36.452,
+        "runs": 9
+      },
+      "kova": {
+        "median_ms": 36.363,
+        "min_ms": 34.52,
+        "p95_ms": 38.414,
+        "runs": 9
+      },
+      "silk": {
+        "median_ms": 23.285,
+        "min_ms": 23.057,
+        "p95_ms": 24.39,
+        "runs": 9
+      },
+      "rust-safe": {
+        "median_ms": 32.734,
+        "min_ms": 32.308,
+        "p95_ms": 37.186,
+        "runs": 9
+      },
+      "silk-safe": {
+        "median_ms": 26.638,
+        "min_ms": 25.67,
+        "p95_ms": 27.633,
+        "runs": 9
+      },
+      "kova-safe": {
+        "median_ms": 35.67,
+        "min_ms": 34.636,
+        "p95_ms": 37.292,
+        "runs": 9
+      },
+      "blood-safe": {
+        "median_ms": 36.284,
+        "min_ms": 35.296,
+        "p95_ms": 37.393,
+        "runs": 9
+      }
+    },
+    "latency": {
+      "cpp-gcc": {
+        "median_ms": 117.768,
+        "min_ms": 110.521,
+        "p95_ms": 118.313,
+        "runs": 7
+      },
+      "cpp-clang": {
+        "median_ms": 122.434,
+        "min_ms": 120.388,
+        "p95_ms": 127.673,
+        "runs": 7
+      },
+      "cpp-ftlc": {
+        "median_ms": 111.598,
+        "min_ms": 107.875,
+        "p95_ms": 113.297,
+        "runs": 7
+      },
+      "rust": {
+        "median_ms": 113.425,
+        "min_ms": 110.465,
+        "p95_ms": 118.438,
+        "runs": 7
+      },
+      "blood": {
+        "median_ms": 162.497,
+        "min_ms": 155.582,
+        "p95_ms": 166.922,
+        "runs": 7
+      },
+      "kova": {
+        "median_ms": 122.947,
+        "min_ms": 120.894,
+        "p95_ms": 123.756,
+        "runs": 7
+      },
+      "silk": {
+        "median_ms": 88.359,
+        "min_ms": 86.624,
+        "p95_ms": 91.017,
+        "runs": 7
+      },
+      "rust-safe": {
+        "median_ms": 117.419,
+        "min_ms": 111.54,
+        "p95_ms": 121.458,
+        "runs": 7
+      },
+      "silk-safe": {
+        "median_ms": 91.703,
+        "min_ms": 87.82,
+        "p95_ms": 92.862,
+        "runs": 7
+      },
+      "kova-safe": {
+        "median_ms": 130.908,
+        "min_ms": 125.691,
+        "p95_ms": 133.937,
+        "runs": 7
+      },
+      "blood-safe": {
+        "median_ms": 149.626,
+        "min_ms": 144.994,
+        "p95_ms": 158.292,
+        "runs": 7
+      }
+    },
+    "parse": {
+      "cpp-gcc": {
+        "median_ms": 45.581,
+        "min_ms": 43.951,
+        "p95_ms": 49.183,
+        "runs": 9
+      },
+      "cpp-clang": {
+        "median_ms": 40.985,
+        "min_ms": 36.066,
+        "p95_ms": 43.611,
+        "runs": 9
+      },
+      "cpp-ftlc": {
+        "median_ms": 37.791,
+        "min_ms": 34.446,
+        "p95_ms": 41.099,
+        "runs": 9
+      },
+      "rust": {
+        "median_ms": 39.557,
+        "min_ms": 36.483,
+        "p95_ms": 42.657,
+        "runs": 9
+      },
+      "blood": {
+        "median_ms": 33.238,
+        "min_ms": 30.757,
+        "p95_ms": 34.527,
+        "runs": 9
+      },
+      "kova": {
+        "median_ms": 50.143,
+        "min_ms": 48.16,
+        "p95_ms": 50.546,
+        "runs": 9
+      },
+      "silk": {
+        "median_ms": 30.566,
+        "min_ms": 29.185,
+        "p95_ms": 31.505,
+        "runs": 9
+      },
+      "rust-safe": {
+        "median_ms": 38.534,
+        "min_ms": 34.63,
+        "p95_ms": 41.847,
+        "runs": 9
+      },
+      "silk-safe": {
+        "median_ms": 44.123,
+        "min_ms": 38.196,
+        "p95_ms": 45.157,
+        "runs": 9
+      },
+      "kova-safe": {
+        "median_ms": 58.202,
+        "min_ms": 55.387,
+        "p95_ms": 62.712,
+        "runs": 9
+      },
+      "blood-safe": {
+        "median_ms": 29.016,
+        "min_ms": 26.165,
+        "p95_ms": 32.274,
+        "runs": 9
+      }
+    },
+    "settle2": {
+      "cpp-gcc": {
+        "median_ms": 32.866,
+        "min_ms": 29.641,
+        "p95_ms": 34.609,
+        "runs": 11
+      },
+      "cpp-clang": {
+        "median_ms": 39.66,
+        "min_ms": 35.369,
+        "p95_ms": 40.503,
+        "runs": 11
+      },
+      "cpp-ftlc": {
+        "median_ms": 38.31,
+        "min_ms": 36.624,
+        "p95_ms": 41.827,
+        "runs": 11
+      },
+      "rust": {
+        "median_ms": 65.121,
+        "min_ms": 58.739,
+        "p95_ms": 67.549,
+        "runs": 11
+      },
+      "blood": {
+        "median_ms": 56.561,
+        "min_ms": 53.231,
+        "p95_ms": 57.884,
+        "runs": 11
+      },
+      "kova": {
+        "median_ms": 33.223,
+        "min_ms": 32.238,
+        "p95_ms": 34.438,
+        "runs": 11
+      },
+      "silk": {
+        "median_ms": 46.954,
+        "min_ms": 46.381,
+        "p95_ms": 47.709,
+        "runs": 11
+      },
+      "rust-safe": {
+        "median_ms": 60.381,
+        "min_ms": 57.756,
+        "p95_ms": 61.475,
+        "runs": 11
+      },
+      "silk-safe": {
+        "median_ms": 45.587,
+        "min_ms": 44.478,
+        "p95_ms": 46.395,
+        "runs": 11
+      },
+      "kova-safe": {
+        "median_ms": 35.172,
+        "min_ms": 33.937,
+        "p95_ms": 35.923,
+        "runs": 11
+      },
+      "blood-safe": {
+        "median_ms": 55.267,
+        "min_ms": 51.286,
+        "p95_ms": 56.78,
+        "runs": 11
+      }
+    },
+    "atomic": {
+      "cpp-gcc-atomic": {
+        "median_ms": 38.99,
+        "min_ms": 38.123,
+        "p95_ms": 41.064,
+        "runs": 9
+      },
+      "cpp-clang-atomic": {
+        "median_ms": 37.977,
+        "min_ms": 35.235,
+        "p95_ms": 41.07,
+        "runs": 9
+      },
+      "cpp-ftlc-atomic": {
+        "median_ms": 36.341,
+        "min_ms": 34.953,
+        "p95_ms": 37.388,
+        "runs": 9
+      },
+      "rust-atomic": {
+        "median_ms": 46.052,
+        "min_ms": 41.051,
+        "p95_ms": 51.759,
+        "runs": 9
+      },
+      "blood-atomic": {
+        "median_ms": 54.458,
+        "min_ms": 51.856,
+        "p95_ms": 56.028,
+        "runs": 9
+      },
+      "kova-atomic": {
+        "median_ms": 41.849,
+        "min_ms": 39.782,
+        "p95_ms": 44.081,
+        "runs": 9
+      },
+      "silk-atomic": {
+        "median_ms": 32.459,
+        "min_ms": 31.485,
+        "p95_ms": 34.372,
+        "runs": 9
+      },
+      "rust-atomic-safe": {
+        "median_ms": 45.016,
+        "min_ms": 40.37,
+        "p95_ms": 48.417,
+        "runs": 9
+      },
+      "blood-atomic-safe": {
+        "median_ms": 64.355,
+        "min_ms": 50.13,
+        "p95_ms": 68.607,
+        "runs": 9
+      },
+      "silk-atomic-safe": {
+        "median_ms": 33.956,
+        "min_ms": 33.477,
+        "p95_ms": 34.628,
+        "runs": 9
+      },
+      "kova-atomic-safe": {
+        "median_ms": 44.177,
+        "min_ms": 41.781,
+        "p95_ms": 47.36,
+        "runs": 9
+      }
+    }
+  },
+  "peak_rss_kb": {
+    "match": {
+      "cpp-gcc": 22920,
+      "cpp-clang": 25176,
+      "cpp-ftlc": 19900,
+      "rust": 53192,
+      "blood": 22512,
+      "kova": 26980,
+      "silk": 13164,
+      "rust-safe": 53208,
+      "silk-safe": 42340,
+      "kova-safe": 22904,
+      "blood-safe": 22532
+    },
+    "settle": {
+      "cpp-gcc": 3440,
+      "cpp-clang": 5716,
+      "cpp-ftlc": 2332,
+      "rust": 3116,
+      "blood": 2972,
+      "kova": 2444,
+      "silk": 2336,
+      "rust-safe": 3080,
+      "silk-safe": 2352,
+      "kova-safe": 2456,
+      "blood-safe": 2984
+    },
+    "exchange": {
+      "cpp-gcc": 15120,
+      "cpp-clang": 17364,
+      "cpp-ftlc": 12072,
+      "rust": 14860,
+      "blood": 19348,
+      "kova": 14748,
+      "silk": 16684,
+      "rust-safe": 14788,
+      "silk-safe": 16552,
+      "kova-safe": 14812,
+      "blood-safe": 19360
+    },
+    "latency": {
+      "cpp-gcc": 18984,
+      "cpp-clang": 21340,
+      "cpp-ftlc": 18092,
+      "rust": 21084,
+      "blood": 22544,
+      "kova": 22944,
+      "silk": 18644,
+      "rust-safe": 21112,
+      "silk-safe": 24776,
+      "kova-safe": 22928,
+      "blood-safe": 22552
+    },
+    "parse": {
+      "cpp-gcc": 26788,
+      "cpp-clang": 29148,
+      "cpp-ftlc": 23840,
+      "rust": 26544,
+      "blood": 26448,
+      "kova": 26964,
+      "silk": 24808,
+      "rust-safe": 26596,
+      "silk-safe": 24776,
+      "kova-safe": 26980,
+      "blood-safe": 26512
+    },
+    "settle2": {
+      "cpp-gcc": 8312,
+      "cpp-clang": 10608,
+      "cpp-ftlc": 5320,
+      "rust": 7984,
+      "blood": 7892,
+      "kova": 6552,
+      "silk": 6464,
+      "rust-safe": 8000,
+      "silk-safe": 6408,
+      "kova-safe": 6612,
+      "blood-safe": 7864
+    },
+    "atomic": {
+      "cpp-gcc-atomic": 27820,
+      "cpp-clang-atomic": 30096,
+      "cpp-ftlc-atomic": 24804,
+      "rust-atomic": 27544,
+      "blood-atomic": 27360,
+      "kova-atomic": 27280,
+      "silk-atomic": 24816,
+      "rust-atomic-safe": 27516,
+      "blood-atomic-safe": 27320,
+      "silk-atomic-safe": 24796,
+      "kova-atomic-safe": 27248
+    }
+  },
+  "binaries": {
+    "cpp-gcc": {
+      "bytes": 345288
+    },
+    "cpp-clang": {
+      "bytes": 41704
+    },
+    "cpp-ftlc": {
+      "bytes": 47488
+    },
+    "rust": {
+      "bytes": 325504
+    },
+    "blood": {
+      "bytes": 297232
+    },
+    "kova": {
+      "bytes": 217232
+    },
+    "silk": {
+      "bytes": 72680
+    },
+    "rust-safe": {
+      "bytes": 327720
+    },
+    "silk-safe": {
+      "bytes": 82512
+    },
+    "kova-safe": {
+      "bytes": 225360
+    },
+    "blood-safe": {
+      "bytes": 297232
+    },
+    "cpp-gcc-atomic": {
+      "bytes": 339800
+    },
+    "cpp-clang-atomic": {
+      "bytes": 41216
+    },
+    "cpp-ftlc-atomic": {
+      "bytes": 38848
+    },
+    "rust-atomic": {
+      "bytes": 326248
+    },
+    "blood-atomic": {
+      "bytes": 248080
+    },
+    "kova-atomic": {
+      "bytes": 198480
+    },
+    "silk-atomic": {
+      "bytes": 50872
+    },
+    "rust-atomic-safe": {
+      "bytes": 326248
+    },
+    "blood-atomic-safe": {
+      "bytes": 248080
+    },
+    "silk-atomic-safe": {
+      "bytes": 76832
+    },
+    "kova-atomic-safe": {
+      "bytes": 204048
+    }
+  },
+  "environment": {
+    "platform": "Linux-4.19.0-gvisor-x86_64-with-glibc2.35",
+    "uname": "Linux modal 4.19.0-gvisor #1 SMP Sun Jan 10 15:06:54 PST 2016 x86_64",
+    "cpu_count": 20,
+    "affinity": [
+      0
+    ],
+    "affinity_before": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19
+    ],
+    "affinity_after": [
+      0
+    ],
+    "child_affinity_check": "[0]",
+    "pinned_cpu": 0,
+    "pinning_confirmed": true,
+    "transparent_hugepage_enabled": null,
+    "transparent_hugepage_error": "[Errno 2] No such file or directory: '/sys/kernel/mm/transparent_hugepage/enabled'",
+    "cpuinfo": {
+      "vendor_id": "AuthenticAMD",
+      "model name": "unknown",
+      "cpu MHz": "3075.786",
+      "cache size": "8192 KB",
+      "cpu cores": "20"
+    },
+    "runner": "Modal CPU container (4 vCPU allocated, process pinned to CPU 0)"
+  },
+  "latency_percentiles_ns": {
+    "cpp-gcc": {
+      "p50_ns": 40,
+      "p99_ns": 261,
+      "p999_ns": 1163,
+      "p9999_ns": 4689
+    },
+    "cpp-clang": {
+      "p50_ns": 31,
+      "p99_ns": 311,
+      "p999_ns": 2164,
+      "p9999_ns": 8777
+    },
+    "cpp-ftlc": {
+      "p50_ns": 40,
+      "p99_ns": 241,
+      "p999_ns": 521,
+      "p9999_ns": 4158
+    },
+    "rust": {
+      "p50_ns": 40,
+      "p99_ns": 390,
+      "p999_ns": 3216,
+      "p9999_ns": 20990
+    },
+    "blood": {
+      "p50_ns": 40,
+      "p99_ns": 401,
+      "p999_ns": 3076,
+      "p9999_ns": 13476
+    },
+    "kova": {
+      "p50_ns": 40,
+      "p99_ns": 381,
+      "p999_ns": 2434,
+      "p9999_ns": 4248
+    },
+    "silk": {
+      "p50_ns": 40,
+      "p99_ns": 71,
+      "p999_ns": 111,
+      "p9999_ns": 3767
+    },
+    "rust-safe": {
+      "p50_ns": 40,
+      "p99_ns": 310,
+      "p999_ns": 3337,
+      "p9999_ns": 20971
+    },
+    "silk-safe": {
+      "p50_ns": 40,
+      "p99_ns": 71,
+      "p999_ns": 2274,
+      "p9999_ns": 3838
+    },
+    "kova-safe": {
+      "p50_ns": 40,
+      "p99_ns": 340,
+      "p999_ns": 2495,
+      "p9999_ns": 5040
+    },
+    "blood-safe": {
+      "p50_ns": 40,
+      "p99_ns": 441,
+      "p999_ns": 2665,
+      "p9999_ns": 15881
+    }
+  }
+}

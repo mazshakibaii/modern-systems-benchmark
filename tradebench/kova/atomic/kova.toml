@@ -1,0 +1,6 @@
+name = "tradebench"
+version = "0.1.0"
+targets = ["linux-x86_64"]
+
+[release]
+checks = false

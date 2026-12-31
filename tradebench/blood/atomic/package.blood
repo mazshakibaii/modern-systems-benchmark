@@ -1,0 +1,5 @@
+Package {
+    name: "tradebench_atomic"
+    version: "0.1.0"
+    entry: "tradebench_atomic.main"
+}
